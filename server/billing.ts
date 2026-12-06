@@ -84,6 +84,7 @@ export function registerBilling(app:Express){
  }));
  app.post("/api/invoices/:id/issue",wrap(async(req,res)=>{
   const invoiceId=id(req.params.id),issued=today();
+  const method=z.enum(["cash","card","bank","open"]).default("open").parse(req.body?.method);
   const result=await db.transaction(async tx=>{
    const [inv]=await tx.select().from(invoices).where(eq(invoices.id,invoiceId)).for("update");
    if(!inv)throw new Error("Rechnung nicht gefunden");if(inv.status!=="draft")throw new Error("Nur Entwuerfe koennen ausgestellt werden");
@@ -106,6 +107,7 @@ export function registerBilling(app:Express){
    const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
     taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
     customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
+   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
    return saved;
   });
   await audit(req,"invoice",result.id,"issued",result.number||"");res.json(result);
@@ -113,11 +115,11 @@ export function registerBilling(app:Express){
  app.get("/api/invoices/:id/pdf",wrap(async(req,res)=>{
   const [i]=await db.select().from(invoices).where(eq(invoices.id,id(req.params.id)));
   if(!i)return res.status(404).json({message:"Rechnung nicht gefunden"});
-  if(i.status==="draft")return res.status(409).json({message:"Entwurf zuerst ausstellen"});
+  
   const [c]=await db.select().from(customers).where(eq(customers.id,i.customerId));
   const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
-  sendPdf(res,await makeInvoicePdf(i,rows,c,safeJson(i.companySnapshot),order?.scheduledOn),i.number+".pdf");
+  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;sendPdf(res,await makeInvoicePdf(printable,rows,c,company,order?.scheduledOn),(printable.number||"Rechnung")+".pdf");
  }));
  app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
  app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{
@@ -163,7 +165,7 @@ export function registerBilling(app:Express){
   const expenseCents=es.filter(e=>e.paidOn?.startsWith(month)).reduce((s,e)=>s+e.grossCents,0);
   const soon=today();const limit=new Date(soon+"T12:00:00Z");limit.setUTCDate(limit.getUTCDate()+30);
   const dueContracts=ct.filter(c=>c.status==="active"&&c.nextDueOn<=limit.toISOString().slice(0,10));
-  res.json({customers:cs.length,devices:ds.length,openOrders:os.filter(o=>!["done","cancelled"].includes(o.status)).length,
+  res.json({cashCents:ps.filter(p=>p.method==="cash"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),cardCents:ps.filter(p=>p.method==="card"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),bankCents:ps.filter(p=>p.method==="bank"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),customers:cs.length,devices:ds.length,openOrders:os.filter(o=>!["done","cancelled"].includes(o.status)).length,
    dueContracts:dueContracts.length,openCents,incomeCents,expenseCents,netCashflowCents:incomeCents-expenseCents,
    issuedGrossCents:ivs.filter(i=>["issued","paid"].includes(i.status)&&i.issuedOn?.startsWith(month)).reduce((s,i)=>s+i.grossCents,0),invoiceCount:ivs.filter(i=>["issued","paid"].includes(i.status)).length,activeContracts:ct.filter(c=>c.status==="active").length,recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
  }));
