@@ -4,7 +4,8 @@ const navy=rgb(.045,.13,.23),red=rgb(.90,.13,.20),grey=rgb(.39,.45,.52);
 const clean=(s:unknown)=>String(s??"").replace(/[\r\n\t]/g," ").replace(/[^\u0020-\u00ff]/g,"").slice(0,2000);
 function euro(cents:number){return (cents/100).toFixed(2).replace(".",",")+" EUR"}
 function lines(s:string,max=85){const words=clean(s).split(/\s+/),out:string[]=[];let l="";for(const w of words){if((l+" "+w).length>max){if(l)out.push(l);l=w;}else l+=(l?" ":"")+w;}if(l)out.push(l);return out.length?out:[""];}
-function txt(p:PDFPage,t:unknown,x:number,y:number,font:PDFFont,size=10,color=navy){p.drawText(clean(t),{x,y,size,font,color});}
+function txt(p:PDFPage,t:unknown,x:number,y:number,font:PDFFont,size=10,color=navy){const safe=Array.from(clean(t)).map(c=>{try{font.encodeText(c);return c;}catch{return "?";}}).join("");p.drawText(safe,{x,y,size,font,color});}
+function readSnapshot(value:any):Record<string,any>{try{const v=typeof value==="string"?JSON.parse(value):value;return v&&typeof v==="object"?v:{};}catch{return {};}}
 async function base(){
  const pdf=await PDFDocument.create();const p=pdf.addPage([595,842]);const font=await pdf.embedFont(StandardFonts.Helvetica);const bold=await pdf.embedFont(StandardFonts.HelveticaBold);
  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
@@ -20,12 +21,12 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
  if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
- const snap=JSON.parse(invoice.customerSnapshot||"{}");
+ const snap=readSnapshot(invoice.customerSnapshot);
  txt(p,"Rechnung an",32,653,bold,11);
  let y=635;
  for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
  for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
- const cs=JSON.parse(invoice.companySnapshot||"{}");
+ const cs=readSnapshot(invoice.companySnapshot);
  txt(p,cs.companyName||"KERNGAS Gasgeraeteservice",344,745,bold,11);
  let cy=727;for(const line of lines(cs.address||"",33)){txt(p,line,344,cy,font,9);cy-=14;}
  if(cs.phone){txt(p,"Tel: "+cs.phone,344,cy,font,9);cy-=14;}
