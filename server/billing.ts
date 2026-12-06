@@ -100,7 +100,7 @@ export function registerBilling(app:Express){
    const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
     taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
     customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
-   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({inv.id:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
+   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
    return saved;
   });
   await audit(req,"invoice",invoice.id,"issued",invoice.number||"");res.status(201).json(invoice);
