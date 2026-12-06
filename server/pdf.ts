@@ -27,8 +27,8 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
  for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
  const cs=readSnapshot(invoice.companySnapshot);
- txt(p,cs.companyName||"KERNGAS Gasgeraeteservice",344,745,bold,11);
- let cy=727;for(const line of lines(cs.address||"",33)){txt(p,line,344,cy,font,9);cy-=14;}
+ if(cs.companyName&&!/^kerngas\s+gasger[aä]eteservice$/i.test(cs.companyName))txt(p,cs.companyName,344,745,bold,11);
+ let cy=745;for(const line of lines(cs.address||"",33)){txt(p,line,344,cy,font,9);cy-=14;}
  if(cs.phone){txt(p,"Tel: "+cs.phone,344,cy,font,9);cy-=14;}
  if(cs.email){txt(p,cs.email,344,cy,font,9);cy-=14;}
  if(cs.uid){txt(p,"UID: "+cs.uid,344,cy,font,9);cy-=14;}
@@ -62,7 +62,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  if(rowY<175)rowY=addContinuation();
  const totalY=rowY-19;
  txt(p,"Netto",390,totalY,bold,10);txt(p,euro(invoice.netCents),476,totalY,bold,10);
- txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":"USt. 20 %",390,totalY-19,font,10);
+ txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":invoice.taxMode==="regular"?"USt. 20 %":"USt. (nicht festgelegt)",390,totalY-19,font,10);
  txt(p,euro(invoice.vatCents),476,totalY-19,font,10);
  p.drawLine({start:{x:385,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
  txt(p,"GESAMT",390,totalY-48,bold,12);txt(p,euro(invoice.grossCents),476,totalY-48,bold,12);
