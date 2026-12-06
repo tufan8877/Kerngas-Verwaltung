@@ -1,3 +1,4 @@
+import {logoBase64} from "../shared/kerngas-logo";
 import {PDFDocument,StandardFonts,rgb,type PDFFont,type PDFPage} from "pdf-lib";
 import type {Request,Response} from "express";
 const navy=rgb(.045,.13,.23),red=rgb(.90,.13,.20),grey=rgb(.39,.45,.52);
@@ -8,12 +9,11 @@ function txt(p:PDFPage,t:unknown,x:number,y:number,font:PDFFont,size=10,color=na
 function readSnapshot(value:any):Record<string,any>{try{const v=typeof value==="string"?JSON.parse(value):value;return v&&typeof v==="object"?v:{};}catch{return {};}}
 async function base(){
  const pdf=await PDFDocument.create();const p=pdf.addPage([595,842]);const font=await pdf.embedFont(StandardFonts.Helvetica);const bold=await pdf.embedFont(StandardFonts.HelveticaBold);
- p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
- txt(p,"KERNGAS  |  GASGERAETESERVICE",30,817,bold,17,rgb(1,1,1));
- return {pdf,p,font,bold};
+ const logo=await pdf.embedJpg(logoBase64); const drawLogo=(page:PDFPage)=>{const dim=logo.scale(Math.min(210/logo.width,48/logo.height));page.drawImage(logo,{x:30,y:790,width:dim.width,height:dim.height});};drawLogo(p);
+ return {pdf,p,font,bold,drawLogo};
 }
 export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null){
- const {pdf,font,bold}=await base();
+ const {pdf,font,bold,drawLogo}=await base();
  let p=pdf.getPages()[0];
  txt(p,invoice.status==="draft"?"ENTWURF - KEINE RECHNUNG":"RECHNUNG",32,769,bold,22);
  if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
@@ -40,9 +40,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  };
  const addContinuation=()=>{
   p=pdf.addPage([595,842]);
-  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});
-  p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
-  txt(p,"KERNGAS  |  FORTSETZUNG",30,817,bold,17,rgb(1,1,1));
+  drawLogo(p);
   txt(p,"Rechnung "+invoice.number,32,773,bold,12);
   drawTableHeader(p,737);return 706;
  };
@@ -78,13 +76,11 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  return pdf.save();
 }
 export async function makeOrderPdf(order:any,customer:any,device:any){
- const {pdf,p:initial,font,bold}=await base();
+ const {pdf,p:initial,font,bold,drawLogo}=await base();
  let p=initial,y=770;
  const page=()=>{
   p=pdf.addPage([595,842]);
-  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});
-  p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
-  txt(p,"KERNGAS | ARBEITSBERICHT (FORTSETZUNG)",30,817,bold,15,rgb(1,1,1));
+  drawLogo(p);
   y=770;
  };
  txt(p,"SERVICE-/ARBEITSBERICHT",32,y,bold,21);y-=33;
