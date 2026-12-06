@@ -22,6 +22,7 @@ const defaults={companyName:"KERNGAS Gasgeraeteservice",address:"",phone:"",emai
 const draftSchema=z.object({
  customerId:z.coerce.number().int().positive(),orderId:z.coerce.number().int().positive().nullable().optional(),
  notes:z.string().max(2000).optional(),
+ method:z.enum(["cash","card","bank","open"]).default("open"),
  items:z.array(z.object({description:z.string().trim().min(2).max(700),
  quantity:z.number().positive().max(9999),unitPrice:z.number().min(0).max(1e7)}).strict()).min(1).max(80)
 }).strict();
@@ -74,13 +75,35 @@ export function registerBilling(app:Express){
   const netCents=rows.reduce((s,r)=>s+r.totalCents,0);
   const taxMode=setting?.taxMode||"unset";
   const vatCents=taxMode==="regular"?Math.round(netCents*.2):0;
-  const [invoice]=await db.transaction(async tx=>{
+  const issued=today(),method=p.method;
+  const invoice=await db.transaction(async tx=>{
    const [created]=await tx.insert(invoices).values({customerId:p.customerId,orderId:p.orderId||null,notes:p.notes||"",
     taxMode,netCents,vatCents,grossCents:netCents+vatCents}).returning();
    await tx.insert(invoiceItems).values(rows.map(row=>({invoiceId:created.id,...row})));
-   return [created];
+   const inv=created;
+   const [setting]=await tx.select().from(settings).where(eq(settings.id,1));
+   if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())throw new Error("Firmendaten/Steuerregelung zuerst in Einstellungen vervollstaendigen");
+   const [c]=await tx.select().from(customers).where(eq(customers.id,inv.customerId));
+   if(!c||!c.street||!c.postalCode||!c.city)throw new Error("Vollstaendige Kundenadresse erforderlich");
+   const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.inv.id,inv.id));
+   const netCents=items.reduce((s,i)=>s+i.totalCents,0);
+   const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
+   const year=Number(issued.slice(0,4));
+   await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
+   const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
+   const next=seq.lastValue+1;
+   await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
+   const number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");
+   const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
+   const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
+   const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
+   const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
+    taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
+    customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
+   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({inv.id:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
+   return saved;
   });
-  await audit(req,"invoice",invoice.id,"draft_created");res.status(201).json(invoice);
+  await audit(req,"invoice",invoice.id,"issued",invoice.number||"");res.status(201).json(invoice);
  }));
  app.post("/api/invoices/:id/issue",wrap(async(req,res)=>{
   const invoiceId=id(req.params.id),issued=today();
