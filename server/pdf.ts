@@ -14,7 +14,8 @@ async function base(){
 export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null){
  const {pdf,font,bold}=await base();
  let p=pdf.getPages()[0];
- txt(p,"RECHNUNG",32,769,bold,22);\n if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
+ txt(p,"RECHNUNG",32,769,bold,22);
+ if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
  txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
