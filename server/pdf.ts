@@ -1,0 +1,100 @@
+import {PDFDocument,StandardFonts,rgb,type PDFFont,type PDFPage} from "pdf-lib";
+import type {Request,Response} from "express";
+const navy=rgb(.045,.13,.23),red=rgb(.90,.13,.20),grey=rgb(.39,.45,.52);
+const clean=(s:unknown)=>String(s??"").replace(/[\r\n\t]/g," ").replace(/[^\u0020-\u00ff]/g,"").slice(0,2000);
+function euro(cents:number){return (cents/100).toFixed(2).replace(".",",")+" EUR"}
+function lines(s:string,max=85){const words=clean(s).split(/\s+/),out:string[]=[];let l="";for(const w of words){if((l+" "+w).length>max){if(l)out.push(l);l=w;}else l+=(l?" ":"")+w;}if(l)out.push(l);return out.length?out:[""];}
+function txt(p:PDFPage,t:unknown,x:number,y:number,font:PDFFont,size=10,color=navy){p.drawText(clean(t),{x,y,size,font,color});}
+async function base(){
+ const pdf=await PDFDocument.create();const p=pdf.addPage([595,842]);const font=await pdf.embedFont(StandardFonts.Helvetica);const bold=await pdf.embedFont(StandardFonts.HelveticaBold);
+ p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
+ txt(p,"KERNGAS  |  GASGERAETESERVICE",30,817,bold,17,rgb(1,1,1));
+ return {pdf,p,font,bold};
+}
+export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null){
+ const {pdf,font,bold}=await base();
+ let p=pdf.getPages()[0];
+ txt(p,"RECHNUNG",32,769,bold,22);
+ txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
+ txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
+ txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
+ if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
+ const snap=JSON.parse(invoice.customerSnapshot||"{}");
+ txt(p,"Rechnung an",32,653,bold,11);
+ let y=635;
+ for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
+ for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
+ const cs=JSON.parse(invoice.companySnapshot||"{}");
+ txt(p,cs.companyName||"KERNGAS Gasgeraeteservice",344,745,bold,11);
+ let cy=727;for(const line of lines(cs.address||"",33)){txt(p,line,344,cy,font,9);cy-=14;}
+ if(cs.phone){txt(p,"Tel: "+cs.phone,344,cy,font,9);cy-=14;}
+ if(cs.email){txt(p,cs.email,344,cy,font,9);cy-=14;}
+ if(cs.uid){txt(p,"UID: "+cs.uid,344,cy,font,9);cy-=14;}
+ const drawTableHeader=(page:PDFPage,at:number)=>{
+  page.drawRectangle({x:28,y:at-7,width:539,height:25,color:navy});
+  txt(page,"Leistung",38,at,bold,9,rgb(1,1,1));
+  txt(page,"Menge",369,at,bold,9,rgb(1,1,1));
+  txt(page,"Betrag",480,at,bold,9,rgb(1,1,1));
+ };
+ const addContinuation=()=>{
+  p=pdf.addPage([595,842]);
+  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});
+  p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
+  txt(p,"KERNGAS  |  FORTSETZUNG",30,817,bold,17,rgb(1,1,1));
+  txt(p,"Rechnung "+invoice.number,32,773,bold,12);
+  drawTableHeader(p,737);return 706;
+ };
+ let rowY=Math.min(y-28,550);
+ drawTableHeader(p,rowY);rowY-=31;
+ for(const item of items){
+  const qty=Number(item.quantityHundredths)/100;
+  const descLines=lines(item.description,60);
+  const height=descLines.length*15+7;
+  if(rowY-height<155)rowY=addContinuation();
+  descLines.forEach((line,i)=>{
+   txt(p,line,38,rowY,font,9);
+   if(i===0){txt(p,String(qty).replace(".",","),376,rowY,font,9);txt(p,euro(item.totalCents),474,rowY,font,9);}
+   rowY-=15;
+  });
+  p.drawLine({start:{x:32,y:rowY+5},end:{x:565,y:rowY+5},thickness:.5,color:rgb(.9,.91,.94)});
+  rowY-=7;
+ }
+ if(rowY<175)rowY=addContinuation();
+ const totalY=rowY-19;
+ txt(p,"Netto",390,totalY,bold,10);txt(p,euro(invoice.netCents),476,totalY,bold,10);
+ txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":"USt. 20 %",390,totalY-19,font,10);
+ txt(p,euro(invoice.vatCents),476,totalY-19,font,10);
+ p.drawLine({start:{x:385,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
+ txt(p,"GESAMT",390,totalY-48,bold,12);txt(p,euro(invoice.grossCents),476,totalY-48,bold,12);
+ if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemaess Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
+ if(cs.iban)txt(p,"Bank: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
+ if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
+ pdf.getPages().forEach((page,i)=>{
+  txt(page,"KERNGAS | Verwaltungsbeleg",32,26,font,8,grey);
+  txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey);
+ });
+ return pdf.save();
+}
+export async function makeOrderPdf(order:any,customer:any,device:any){
+ const {pdf,p,font,bold}=await base();let y=770;
+ txt(p,"SERVICE-/ARBEITSBERICHT",32,y,bold,21);y-=33;
+ const entries=[["Bericht",String(order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Geraet",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",order.scheduledOn||"-"],["Art",order.type],["Status",order.status],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
+ for(const [a,b] of entries){txt(p,a+":",32,y,bold,10);txt(p,b,162,y,font,10);y-=22;}
+ for(const [a,b] of [["Auftragsbeschreibung",order.description],["Befund",order.findings],["Durchgefuehrte Arbeiten",order.workDone],["Material / Bemerkungen",order.materialNotes]]){
+  txt(p,a,32,y,bold,11);y-=19;for(const l of lines(String(b||"-"),100).slice(0,5)){txt(p,l,32,y,font,10);y-=15;}y-=13;
+ }
+ const signatures=[["Unterschrift Kunde",order.customerSignature,32],["Unterschrift Techniker",order.technicianSignature,304]] as const;
+ for(const [label,data,x] of signatures){
+  txt(p,label,x,113,bold,9);
+  if(data && /^data:image\/png;base64,/.test(data)){try{const img=await pdf.embedPng(data.slice(data.indexOf(",")+1));const dim=img.scale(Math.min(1,220/img.width,76/img.height));p.drawImage(img,{x,y:129,width:dim.width,height:dim.height});}catch{}}
+  p.drawLine({start:{x,y:122},end:{x:x+231,y:122},thickness:.5,color:grey});
+ }
+ txt(p,"Elektronisch erfasste Unterschriften; keine qualifizierte elektronische Signatur.",32,38,font,8,grey);
+ return pdf.save();
+}
+export function sendPdf(res:Response,bytes:Uint8Array,name:string){
+ res.setHeader("Content-Type","application/pdf");
+ res.setHeader("Content-Disposition",'attachment; filename="'+name.replace(/[^a-zA-Z0-9._-]/g,"_")+'"');
+ res.setHeader("Cache-Control","private, no-store");
+ res.send(Buffer.from(bytes));
+}
