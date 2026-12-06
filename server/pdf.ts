@@ -84,7 +84,7 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
   y=770;
  };
  txt(p,"SERVICE-/ARBEITSBERICHT",32,y,bold,21);y-=33;
- const entries=[["Bericht",String(order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Geraet",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",order.scheduledOn||"-"],["Art",order.type],["Status",order.status],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
+ const entries=[["Bericht",String(order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Geraet",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",order.status],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
  for(const [a,b] of entries){
   if(y<190)page();txt(p,a+":",32,y,bold,10);txt(p,b,162,y,font,10);y-=22;
  }
