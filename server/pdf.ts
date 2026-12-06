@@ -14,7 +14,7 @@ async function base(){
 export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null){
  const {pdf,font,bold}=await base();
  let p=pdf.getPages()[0];
- txt(p,"RECHNUNG",32,769,bold,22);
+ txt(p,"RECHNUNG",32,769,bold,22);\n if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
  txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
@@ -76,20 +76,41 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  return pdf.save();
 }
 export async function makeOrderPdf(order:any,customer:any,device:any){
- const {pdf,p,font,bold}=await base();let y=770;
+ const {pdf,p:initial,font,bold}=await base();
+ let p=initial,y=770;
+ const page=()=>{
+  p=pdf.addPage([595,842]);
+  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});
+  p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
+  txt(p,"KERNGAS | ARBEITSBERICHT (FORTSETZUNG)",30,817,bold,15,rgb(1,1,1));
+  y=770;
+ };
  txt(p,"SERVICE-/ARBEITSBERICHT",32,y,bold,21);y-=33;
  const entries=[["Bericht",String(order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Geraet",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",order.scheduledOn||"-"],["Art",order.type],["Status",order.status],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
- for(const [a,b] of entries){txt(p,a+":",32,y,bold,10);txt(p,b,162,y,font,10);y-=22;}
- for(const [a,b] of [["Auftragsbeschreibung",order.description],["Befund",order.findings],["Durchgefuehrte Arbeiten",order.workDone],["Material / Bemerkungen",order.materialNotes]]){
-  txt(p,a,32,y,bold,11);y-=19;for(const l of lines(String(b||"-"),100).slice(0,5)){txt(p,l,32,y,font,10);y-=15;}y-=13;
+ for(const [a,b] of entries){
+  if(y<190)page();txt(p,a+":",32,y,bold,10);txt(p,b,162,y,font,10);y-=22;
  }
- const signatures=[["Unterschrift Kunde",order.customerSignature,32],["Unterschrift Techniker",order.technicianSignature,304]] as const;
- for(const [label,data,x] of signatures){
-  txt(p,label,x,113,bold,9);
-  if(data && /^data:image\/png;base64,/.test(data)){try{const img=await pdf.embedPng(data.slice(data.indexOf(",")+1));const dim=img.scale(Math.min(1,220/img.width,76/img.height));p.drawImage(img,{x,y:129,width:dim.width,height:dim.height});}catch{}}
-  p.drawLine({start:{x,y:122},end:{x:x+231,y:122},thickness:.5,color:grey});
+ const sections=[["Auftragsbeschreibung",order.description],["Befund",order.findings],["Durchgefuehrte Arbeiten",order.workDone],["Material / Bemerkungen",order.materialNotes]];
+ for(const [a,b] of sections){
+  if(y<215)page();
+  txt(p,a,32,y,bold,11);y-=19;
+  for(const l of lines(String(b||"-"),100)){
+   if(y<170)page();
+   txt(p,l,32,y,font,10);y-=15;
+  }
+  y-=13;
+ }
+ if(y<310)page();
+ txt(p,"Kunde",32,y-138,bold,9);txt(p,"Techniker",304,y-138,bold,9);
+ const signatures=[[order.customerSignature,32],[order.technicianSignature,304]] as const;
+ for(const [data,x] of signatures){
+  if(data && /^data:image\/png;base64,/.test(data)){
+   try{const img=await pdf.embedPng(data.slice(data.indexOf(",")+1));const dim=img.scale(Math.min(1,220/img.width,76/img.height));p.drawImage(img,{x,y:y-120,width:dim.width,height:dim.height});}catch{}
+  }
+  p.drawLine({start:{x,y:y-127},end:{x:x+231,y:y-127},thickness:.5,color:grey});
  }
  txt(p,"Elektronisch erfasste Unterschriften; keine qualifizierte elektronische Signatur.",32,38,font,8,grey);
+ pdf.getPages().forEach((page,i)=>txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey));
  return pdf.save();
 }
 export function sendPdf(res:Response,bytes:Uint8Array,name:string){
