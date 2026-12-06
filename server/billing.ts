@@ -99,7 +99,7 @@ export function registerBilling(app:Express){
    const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
    const next=seq.lastValue+1;
    await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
-   const number=setting.invoicePrefix+"-"+year+"-"+String(next).padStart(5,"0");
+   const number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");
    const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
    const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
    const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
@@ -165,7 +165,7 @@ export function registerBilling(app:Express){
   const dueContracts=ct.filter(c=>c.status==="active"&&c.nextDueOn<=limit.toISOString().slice(0,10));
   res.json({customers:cs.length,devices:ds.length,openOrders:os.filter(o=>!["done","cancelled"].includes(o.status)).length,
    dueContracts:dueContracts.length,openCents,incomeCents,expenseCents,netCashflowCents:incomeCents-expenseCents,
-   recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
+   issuedGrossCents:ivs.filter(i=>["issued","paid"].includes(i.status)&&i.issuedOn?.startsWith(month)).reduce((s,i)=>s+i.grossCents,0),invoiceCount:ivs.filter(i=>["issued","paid"].includes(i.status)).length,activeContracts:ct.filter(c=>c.status==="active").length,recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
  }));
  app.get("/api/accounting",wrap(async(req,res)=>{
   const y=Number(req.query.year)||Number(today().slice(0,4));if(y<2000||y>2200)return res.status(400).json({message:"Ungueltiges Jahr"});
