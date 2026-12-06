@@ -1,0 +1,184 @@
+import type {Express,Request,Response,NextFunction} from "express";
+import {z} from "zod";
+import {eq,desc} from "drizzle-orm";
+import {db} from "./db";
+import {customers,orders,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,contracts,devices,auditEvents} from "../shared/schema";
+import {makeInvoicePdf,sendPdf} from "./pdf";
+
+type H=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
+const wrap=(f:H)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(f(req,res,next)).catch(next);};
+const id=(s:string)=>{const n=Number(s);if(!Number.isSafeInteger(n)||n<1)throw new Error("Ungueltige ID");return n;};
+const today=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"});
+const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const euro=(n:number)=>(n/100).toFixed(2);
+const safeJson=(s:string|null)=>{try{return JSON.parse(s||"{}")}catch{return {}}};
+const settingSchema=z.object({
+ companyName:z.string().min(2).max(200),address:z.string().max(400),phone:z.string().max(100),
+ email:z.string().max(200),website:z.string().max(200),iban:z.string().max(100),bic:z.string().max(50),
+ uid:z.string().max(50),taxMode:z.enum(["unset","regular","small_business"]),
+ invoicePrefix:z.string().regex(/^[A-Z0-9-]{1,10}$/),footer:z.string().max(500)
+}).strict();
+const defaults={companyName:"KERNGAS Gasgeraeteservice",address:"",phone:"",email:"",website:"kerngas.at",iban:"",bic:"",uid:"",taxMode:"unset" as const,invoicePrefix:"KG",footer:""};
+const draftSchema=z.object({
+ customerId:z.coerce.number().int().positive(),orderId:z.coerce.number().int().positive().nullable().optional(),
+ notes:z.string().max(2000).optional(),
+ items:z.array(z.object({description:z.string().trim().min(2).max(700),
+ quantity:z.number().positive().max(9999),unitPrice:z.number().min(0).max(1e7)}).strict()).min(1).max(80)
+}).strict();
+const paymentSchema=z.object({amountCents:z.coerce.number().int().positive(),paidOn:date,method:z.enum(["cash","card","bank"]),reference:z.string().max(150).nullable().optional()}).strict();
+const expenseSchema=z.object({
+ supplier:z.string().trim().min(2).max(200),description:z.string().trim().min(2).max(400),
+ category:z.string().min(2).max(120),issuedOn:date,paidOn:date.nullable().optional(),
+ grossCents:z.coerce.number().int().positive(),vatCents:z.coerce.number().int().min(0),
+ method:z.enum(["cash","card","bank"]),notes:z.string().max(1000).nullable().optional()
+}).strict().refine(x=>x.vatCents<=x.grossCents,{message:"Vorsteuer kann nicht groesser als Brutto sein"});
+async function audit(req:Request,entity:string,entityId:number,action:string,summary=""){await db.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity,entityId,action,summary});}
+async function loadInvoices(){
+ const list=await db.select().from(invoices).orderBy(desc(invoices.id));
+ const allPayments=await db.select().from(payments);
+ const byInvoice=new Map<number,number>();
+ for(const p of allPayments)byInvoice.set(p.invoiceId,(byInvoice.get(p.invoiceId)||0)+p.amountCents);
+ return list.map(i=>({...i,paidCents:byInvoice.get(i.id)||0,balanceCents:Math.max(0,i.grossCents-(byInvoice.get(i.id)||0))}));
+}
+async function accounting(year:number){
+ const ps=await db.select().from(payments);const es=await db.select().from(expenses);const inv=await db.select().from(invoices);
+ const invById=new Map(inv.map(i=>[i.id,i]));
+ const entries=[
+  ...ps.filter(p=>p.paidOn.startsWith(String(year))).map(p=>({date:p.paidOn,type:"Einnahme",reference:invById.get(p.invoiceId)?.number||"Rechnung #"+p.invoiceId,
+   description:"Zahlung "+p.method,amountCents:p.amountCents,vatCents:invById.get(p.invoiceId)?.taxMode==="regular"?Math.round(p.amountCents/6):0,method:p.method})),
+  ...es.filter(e=>e.paidOn?.startsWith(String(year))).map(e=>({date:e.paidOn!,type:"Ausgabe",reference:"Beleg #"+e.id,
+   description:e.supplier+" – "+e.description,amountCents:-e.grossCents,vatCents:-e.vatCents,method:e.method}))
+ ].sort((a,b)=>a.date.localeCompare(b.date));
+ const incomeCents=entries.filter(e=>e.amountCents>0).reduce((s,e)=>s+e.amountCents,0);
+ const expenseCents=-entries.filter(e=>e.amountCents<0).reduce((s,e)=>s+e.amountCents,0);
+ return {year,entries,incomeCents,expenseCents,cashflowCents:incomeCents-expenseCents,
+ // Nur Hilfswerte; keine rechtsverbindliche UVA oder Gewinnermittlung.
+ vatEstimateCents:entries.reduce((s,e)=>s+e.vatCents,0)};
+}
+export function registerBilling(app:Express){
+ app.get("/api/settings",wrap(async(_req,res)=>{const [s]=await db.select().from(settings).where(eq(settings.id,1));res.json(s||{id:1,...defaults});}));
+ app.put("/api/settings",wrap(async(req,res)=>{const p=settingSchema.parse(req.body);const [row]=await db.insert(settings).values({id:1,...p}).onConflictDoUpdate({target:settings.id,set:p}).returning();await audit(req,"settings",1,"updated");res.json(row);}));
+
+ app.get("/api/invoices",wrap(async(_req,res)=>res.json(await loadInvoices())));
+ app.post("/api/invoices",wrap(async(req,res)=>{
+  const p=draftSchema.parse(req.body);
+  const [customer]=await db.select().from(customers).where(eq(customers.id,p.customerId));if(!customer)return res.status(404).json({message:"Kunde nicht gefunden"});
+  if(p.orderId){const [o]=await db.select().from(orders).where(eq(orders.id,p.orderId));if(!o||o.customerId!==p.customerId)return res.status(400).json({message:"Auftrag gehoert nicht zum Kunden"});}
+  const [setting]=await db.select().from(settings).where(eq(settings.id,1));
+  const rows=p.items.map(item=>{
+   const quantityHundredths=Math.round(item.quantity*100);const unitPriceCents=Math.round(item.unitPrice*100);
+   const totalCents=Math.round(quantityHundredths*unitPriceCents/100);
+   if(!Number.isSafeInteger(totalCents)||quantityHundredths<1)throw new Error("Ungueltige Rechnungsposition");
+   return {description:item.description,quantityHundredths,unitPriceCents,totalCents};
+  });
+  const netCents=rows.reduce((s,r)=>s+r.totalCents,0);
+  const taxMode=setting?.taxMode||"unset";
+  const vatCents=taxMode==="regular"?Math.round(netCents*.2):0;
+  const [invoice]=await db.transaction(async tx=>{
+   const [created]=await tx.insert(invoices).values({customerId:p.customerId,orderId:p.orderId||null,notes:p.notes||"",
+    taxMode,netCents,vatCents,grossCents:netCents+vatCents}).returning();
+   await tx.insert(invoiceItems).values(rows.map(row=>({invoiceId:created.id,...row})));
+   return [created];
+  });
+  await audit(req,"invoice",invoice.id,"draft_created");res.status(201).json(invoice);
+ }));
+ app.post("/api/invoices/:id/issue",wrap(async(req,res)=>{
+  const invoiceId=id(req.params.id),issued=today();
+  const result=await db.transaction(async tx=>{
+   const [inv]=await tx.select().from(invoices).where(eq(invoices.id,invoiceId)).for("update");
+   if(!inv)throw new Error("Rechnung nicht gefunden");if(inv.status!=="draft")throw new Error("Nur Entwuerfe koennen ausgestellt werden");
+   const [setting]=await tx.select().from(settings).where(eq(settings.id,1));
+   if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())throw new Error("Firmendaten/Steuerregelung zuerst in Einstellungen vervollstaendigen");
+   const [c]=await tx.select().from(customers).where(eq(customers.id,inv.customerId));
+   if(!c||!c.street||!c.postalCode||!c.city)throw new Error("Vollstaendige Kundenadresse erforderlich");
+   const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,invoiceId));
+   const netCents=items.reduce((s,i)=>s+i.totalCents,0);
+   const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
+   const year=Number(issued.slice(0,4));
+   await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
+   const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
+   const next=seq.lastValue+1;
+   await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
+   const number=setting.invoicePrefix+"-"+year+"-"+String(next).padStart(5,"0");
+   const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
+   const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
+   const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
+   const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
+    taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
+    customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
+   return saved;
+  });
+  await audit(req,"invoice",result.id,"issued",result.number||"");res.json(result);
+ }));
+ app.get("/api/invoices/:id/pdf",wrap(async(req,res)=>{
+  const [i]=await db.select().from(invoices).where(eq(invoices.id,id(req.params.id)));
+  if(!i)return res.status(404).json({message:"Rechnung nicht gefunden"});
+  if(i.status==="draft")return res.status(409).json({message:"Entwurf zuerst ausstellen"});
+  const [c]=await db.select().from(customers).where(eq(customers.id,i.customerId));
+  const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
+  const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
+  sendPdf(res,await makeInvoicePdf(i,rows,c,safeJson(i.companySnapshot),order?.scheduledOn),i.number+".pdf");
+ }));
+ app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
+ app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{
+  const p=paymentSchema.parse(req.body),invoiceId=id(req.params.id);
+  const result=await db.transaction(async tx=>{
+   const [i]=await tx.select().from(invoices).where(eq(invoices.id,invoiceId)).for("update");
+   if(!i||!["issued","paid"].includes(i.status))throw new Error("Rechnung nicht offen oder nicht vorhanden");
+   const existing=await tx.select().from(payments).where(eq(payments.invoiceId,invoiceId));
+   const paid=existing.reduce((s,x)=>s+x.amountCents,0);
+   if(p.amountCents>i.grossCents-paid)throw new Error("Zahlung uebersteigt offenen Betrag");
+   const [row]=await tx.insert(payments).values({...p,invoiceId}).returning();
+   if(paid+p.amountCents===i.grossCents)await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,invoiceId));
+   return row;
+  });
+  await audit(req,"invoice",invoiceId,"payment_added",p.method+" "+euro(p.amountCents));
+  res.status(201).json(result);
+ }));
+ app.get("/api/payments",wrap(async(_req,res)=>res.json(await db.select().from(payments).orderBy(desc(payments.id)))));
+ app.post("/api/invoices/:id/void",wrap(async(req,res)=>{
+  const invoiceId=id(req.params.id);
+  const result=await db.transaction(async tx=>{
+   const [i]=await tx.select().from(invoices).where(eq(invoices.id,invoiceId)).for("update");
+   if(!i||i.status!=="issued")throw new Error("Nur ausgestellte, unbezahlte Rechnungen koennen storniert werden");
+   const ps=await tx.select().from(payments).where(eq(payments.invoiceId,invoiceId));
+   if(ps.length)throw new Error("Rechnung hat Zahlungen. Erst Korrektur/Gutschrift klaeren");
+   const [r]=await tx.update(invoices).set({status:"void"}).where(eq(invoices.id,invoiceId)).returning();return r;
+  });
+  await audit(req,"invoice",invoiceId,"voided",result.number||"");res.json(result);
+ }));
+
+ app.get("/api/expenses",wrap(async(_req,res)=>res.json(await db.select().from(expenses).orderBy(desc(expenses.id)))));
+ app.post("/api/expenses",wrap(async(req,res)=>{const p=expenseSchema.parse(req.body);const [row]=await db.insert(expenses).values({...p,paidOn:p.paidOn||null}).returning();await audit(req,"expense",row.id,"created");res.status(201).json(row);}));
+ app.put("/api/expenses/:id",wrap(async(req,res)=>{const p=expenseSchema.partial().parse(req.body);const [row]=await db.update(expenses).set(p).where(eq(expenses.id,id(req.params.id))).returning();if(!row)return res.status(404).json({message:"Beleg nicht gefunden"});await audit(req,"expense",row.id,"updated");res.json(row);}));
+
+ app.get("/api/dashboard",wrap(async(_req,res)=>{
+  const [cs,ds,os,ct,ivs,ps,es]=await Promise.all([
+   db.select().from(customers),db.select().from(devices),db.select().from(orders),db.select().from(contracts),
+   db.select().from(invoices),db.select().from(payments),db.select().from(expenses)]);
+  const month=today().slice(0,7),paidByInvoice=new Map<number,number>();
+  for(const p of ps)paidByInvoice.set(p.invoiceId,(paidByInvoice.get(p.invoiceId)||0)+p.amountCents);
+  const openCents=ivs.filter(i=>i.status==="issued").reduce((s,i)=>s+Math.max(0,i.grossCents-(paidByInvoice.get(i.id)||0)),0);
+  const incomeCents=ps.filter(p=>p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0);
+  const expenseCents=es.filter(e=>e.paidOn?.startsWith(month)).reduce((s,e)=>s+e.grossCents,0);
+  const soon=today();const limit=new Date(soon+"T12:00:00Z");limit.setUTCDate(limit.getUTCDate()+30);
+  const dueContracts=ct.filter(c=>c.status==="active"&&c.nextDueOn<=limit.toISOString().slice(0,10));
+  res.json({customers:cs.length,devices:ds.length,openOrders:os.filter(o=>!["done","cancelled"].includes(o.status)).length,
+   dueContracts:dueContracts.length,openCents,incomeCents,expenseCents,netCashflowCents:incomeCents-expenseCents,
+   recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
+ }));
+ app.get("/api/accounting",wrap(async(req,res)=>{
+  const y=Number(req.query.year)||Number(today().slice(0,4));if(y<2000||y>2200)return res.status(400).json({message:"Ungueltiges Jahr"});
+  res.json(await accounting(y));
+ }));
+ app.get("/api/accounting.csv",wrap(async(req,res)=>{
+  const y=Number(req.query.year)||Number(today().slice(0,4));if(y<2000||y>2200)return res.status(400).json({message:"Ungueltiges Jahr"});
+  const a=await accounting(y);
+  const cell=(s:unknown)=>'"'+String(s??"").replace(/^([=+@-])/,"'$1").replace(/"/g,'""')+'"';
+  const lines=["Datum;Art;Beleg;Beschreibung;Betrag EUR;USt-Schaetzung EUR;Zahlungsart",
+   ...a.entries.map(e=>[e.date,e.type,e.reference,e.description,euro(e.amountCents).replace(".",","),euro(e.vatCents).replace(".",","),e.method].map(cell).join(";"))];
+  res.setHeader("Content-Type","text/csv; charset=utf-8");res.setHeader("Content-Disposition",'attachment; filename="Kerngas-Buchhaltung-'+y+'.csv"');
+  res.send("\uFEFF"+lines.join("\r\n"));
+ }));
+ app.get("/api/audit",wrap(async(_req,res)=>res.json((await db.select().from(auditEvents).orderBy(desc(auditEvents.id))).slice(0,100))));
+}

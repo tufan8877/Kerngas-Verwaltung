@@ -1,0 +1,63 @@
+import type {Express,Request,Response,NextFunction} from "express";
+import {z} from "zod";
+import {eq,desc} from "drizzle-orm";
+import {db} from "./db";
+import {customers,devices,orders,contracts,auditEvents} from "../shared/schema";
+import {makeOrderPdf,sendPdf} from "./pdf";
+
+type Handler=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
+const wrap=(fn:Handler)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(fn(req,res,next)).catch(next);};
+const id=(s:string)=>{const n=Number(s);if(!Number.isSafeInteger(n)||n<1)throw new Error("Ungueltige ID");return n;};
+const opt=z.string().max(5000).nullable().optional();
+const nullableId=z.coerce.number().int().positive().nullable().optional();
+const optionalDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+const customerSchema=z.object({
+ kind:z.enum(["private","business"]).default("private"),name:z.string().trim().min(2).max(180),
+ companyName:opt,street:z.string().max(200).default(""),postalCode:z.string().max(20).default(""),city:z.string().max(120).default("Wien"),
+ stair:opt,door:opt,phone:opt,email:opt,notes:opt
+}).strict();
+const deviceSchema=z.object({
+ customerId:z.coerce.number().int().positive(),manufacturer:z.string().trim().min(1).max(120),model:z.string().max(120).default(""),
+ serialNumber:opt,manufactureYear:z.coerce.number().int().min(1900).max(2200).nullable().optional(),
+ powerKw:opt,location:opt,lastServiceOn:optionalDate,nextServiceOn:optionalDate,notes:opt
+}).strict();
+const sig=z.string().max(290000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/).nullable().optional();
+const orderSchema=z.object({
+ customerId:z.coerce.number().int().positive(),deviceId:nullableId,type:z.string().min(1).max(120).default("Wartung"),
+ scheduledOn:optionalDate,status:z.enum(["open","in_progress","done","cancelled"]).default("open"),
+ description:z.string().max(5000).default(""),findings:z.string().max(5000).default(""),workDone:z.string().max(5000).default(""),
+ technician:z.string().max(180).default(""),laborMinutes:z.coerce.number().int().min(0).max(999999).default(0),
+ materialNotes:opt,customerSignature:sig,technicianSignature:sig
+}).strict();
+const contractSchema=z.object({
+ customerId:z.coerce.number().int().positive(),deviceId:nullableId,title:z.string().min(2).max(180).default("Jaehrliche Wartung"),
+ startOn:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),nextDueOn:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+ intervalMonths:z.coerce.number().int().min(1).max(120).default(12),feeGrossCents:z.coerce.number().int().min(0).default(0),
+ status:z.enum(["active","paused","ended"]).default("active"),notes:opt
+}).strict();
+async function audit(req:Request,entity:string,entityId:number,action:string){
+ await db.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity,entityId,action});
+}
+async function checkDeviceCustomer(customerId:number,deviceId:number|null|undefined){
+ if(!deviceId)return;
+ const [d]=await db.select().from(devices).where(eq(devices.id,deviceId));
+ if(!d||d.customerId!==customerId)throw new Error("Geraet gehoert nicht zu diesem Kunden");
+}
+export function registerCrud(app:Express){
+ app.get("/api/customers",wrap(async(_req,res)=>res.json(await db.select().from(customers).orderBy(desc(customers.id)))));
+ app.post("/api/customers",wrap(async(req,res)=>{const p=customerSchema.parse(req.body);const [row]=await db.insert(customers).values(p).returning();await audit(req,"customer",row.id,"created");res.status(201).json(row);}));
+ app.put("/api/customers/:id",wrap(async(req,res)=>{const [row]=await db.update(customers).set(customerSchema.partial().parse(req.body)).where(eq(customers.id,id(req.params.id))).returning();if(!row)return res.status(404).json({message:"Kunde nicht gefunden"});await audit(req,"customer",row.id,"updated");res.json(row);}));
+
+ app.get("/api/devices",wrap(async(_req,res)=>res.json(await db.select().from(devices).orderBy(desc(devices.id)))));
+ app.post("/api/devices",wrap(async(req,res)=>{const p=deviceSchema.parse(req.body);const [row]=await db.insert(devices).values(p).returning();await audit(req,"device",row.id,"created");res.status(201).json(row);}));
+ app.put("/api/devices/:id",wrap(async(req,res)=>{const p=deviceSchema.partial().parse(req.body);const current=(await db.select().from(devices).where(eq(devices.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Geraet nicht gefunden"});const [row]=await db.update(devices).set(p).where(eq(devices.id,current.id)).returning();await audit(req,"device",row.id,"updated");res.json(row);}));
+
+ app.get("/api/orders",wrap(async(_req,res)=>res.json(await db.select().from(orders).orderBy(desc(orders.id)))));
+ app.post("/api/orders",wrap(async(req,res)=>{const p=orderSchema.parse(req.body);await checkDeviceCustomer(p.customerId,p.deviceId);const [row]=await db.insert(orders).values(p).returning();await audit(req,"order",row.id,"created");res.status(201).json(row);}));
+ app.put("/api/orders/:id",wrap(async(req,res)=>{const p=orderSchema.partial().parse(req.body);const current=(await db.select().from(orders).where(eq(orders.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Auftrag nicht gefunden"});await checkDeviceCustomer(p.customerId??current.customerId,p.deviceId===undefined?current.deviceId:p.deviceId);const [row]=await db.update(orders).set(p).where(eq(orders.id,current.id)).returning();await audit(req,"order",row.id,"updated");res.json(row);}));
+ app.get("/api/orders/:id/pdf",wrap(async(req,res)=>{const [o]=await db.select().from(orders).where(eq(orders.id,id(req.params.id)));if(!o)return res.status(404).json({message:"Auftrag nicht gefunden"});const [c]=await db.select().from(customers).where(eq(customers.id,o.customerId));const d=o.deviceId?(await db.select().from(devices).where(eq(devices.id,o.deviceId)))[0]:null;sendPdf(res,await makeOrderPdf(o,c,d),"Kerngas-Arbeitsbericht-"+o.id+".pdf");}));
+
+ app.get("/api/contracts",wrap(async(_req,res)=>res.json(await db.select().from(contracts).orderBy(desc(contracts.id)))));
+ app.post("/api/contracts",wrap(async(req,res)=>{const p=contractSchema.parse(req.body);await checkDeviceCustomer(p.customerId,p.deviceId);const [row]=await db.insert(contracts).values(p).returning();await audit(req,"contract",row.id,"created");res.status(201).json(row);}));
+ app.put("/api/contracts/:id",wrap(async(req,res)=>{const p=contractSchema.partial().parse(req.body);const current=(await db.select().from(contracts).where(eq(contracts.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Wartungsvertrag nicht gefunden"});await checkDeviceCustomer(p.customerId??current.customerId,p.deviceId===undefined?current.deviceId:p.deviceId);const [row]=await db.update(contracts).set(p).where(eq(contracts.id,current.id)).returning();await audit(req,"contract",row.id,"updated");res.json(row);}));
+}
