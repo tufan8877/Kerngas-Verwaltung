@@ -150,7 +150,7 @@ export function registerBilling(app:Express){
 
  app.get("/api/expenses",wrap(async(_req,res)=>res.json(await db.select().from(expenses).orderBy(desc(expenses.id)))));
  app.post("/api/expenses",wrap(async(req,res)=>{const p=expenseSchema.parse(req.body);const [row]=await db.insert(expenses).values({...p,paidOn:p.paidOn||null}).returning();await audit(req,"expense",row.id,"created");res.status(201).json(row);}));
- app.put("/api/expenses/:id",wrap(async(req,res)=>{const p=expenseSchema.partial().parse(req.body);const [row]=await db.update(expenses).set(p).where(eq(expenses.id,id(req.params.id))).returning();if(!row)return res.status(404).json({message:"Beleg nicht gefunden"});await audit(req,"expense",row.id,"updated");res.json(row);}));
+ app.put("/api/expenses/:id",wrap(async(req,res)=>{const p=expenseSchema.innerType().partial().parse(req.body);const [old]=await db.select().from(expenses).where(eq(expenses.id,id(req.params.id)));if(!old)return res.status(404).json({message:"Beleg nicht gefunden"});if((p.vatCents??old.vatCents)>(p.grossCents??old.grossCents))throw new Error("Vorsteuer kann nicht groesser als Brutto sein");const [row]=await db.update(expenses).set(p).where(eq(expenses.id,id(req.params.id))).returning();if(!row)return res.status(404).json({message:"Beleg nicht gefunden"});await audit(req,"expense",row.id,"updated");res.json(row);}));
 
  app.get("/api/dashboard",wrap(async(_req,res)=>{
   const [cs,ds,os,ct,ivs,ps,es]=await Promise.all([

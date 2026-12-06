@@ -48,7 +48,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,compan
  txt(p,"GESAMT",390,totalY-48,bold,12);txt(p,euro(invoice.grossCents),476,totalY-48,bold,12);
  if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemaess Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.iban)txt(p,"Bank: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
- if(cs.footer)for(const [i,l] of lines(cs.footer,96).slice(0,2).entries())txt(p,l,32,64-i*12,font,8,grey);
+ if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((l,i)=>txt(p,l,32,64-i*12,font,8,grey));
  txt(p,"KERNGAS | Beleg aus digitaler Verwaltungssoftware",32,26,font,8,grey);
  return pdf.save();
 }
