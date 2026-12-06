@@ -11,8 +11,9 @@ async function base(){
  txt(p,"KERNGAS  |  GASGERAETESERVICE",30,817,bold,17,rgb(1,1,1));
  return {pdf,p,font,bold};
 }
-export async function makeInvoicePdf(invoice:any,items:any[],customer:any,company:any,serviceDate?:string|null){
- const {pdf,p,font,bold}=await base();
+export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null){
+ const {pdf,font,bold}=await base();
+ let p=pdf.getPages()[0];
  txt(p,"RECHNUNG",32,769,bold,22);
  txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
@@ -20,7 +21,8 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,compan
  if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
  const snap=JSON.parse(invoice.customerSnapshot||"{}");
  txt(p,"Rechnung an",32,653,bold,11);
- let y=635;for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
+ let y=635;
+ for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
  for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
  const cs=JSON.parse(invoice.companySnapshot||"{}");
  txt(p,cs.companyName||"KERNGAS Gasgeraeteservice",344,745,bold,11);
@@ -28,19 +30,37 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,compan
  if(cs.phone){txt(p,"Tel: "+cs.phone,344,cy,font,9);cy-=14;}
  if(cs.email){txt(p,cs.email,344,cy,font,9);cy-=14;}
  if(cs.uid){txt(p,"UID: "+cs.uid,344,cy,font,9);cy-=14;}
- let rowY=Math.min(y-27,550);
- p.drawRectangle({x:28,y:rowY-7,width:539,height:25,color:navy});
- txt(p,"Leistung",38,rowY,bold,9,rgb(1,1,1));txt(p,"Menge",369,rowY,bold,9,rgb(1,1,1));txt(p,"Betrag",480,rowY,bold,9,rgb(1,1,1));
- rowY-=31;
+ const drawTableHeader=(page:PDFPage,at:number)=>{
+  page.drawRectangle({x:28,y:at-7,width:539,height:25,color:navy});
+  txt(page,"Leistung",38,at,bold,9,rgb(1,1,1));
+  txt(page,"Menge",369,at,bold,9,rgb(1,1,1));
+  txt(page,"Betrag",480,at,bold,9,rgb(1,1,1));
+ };
+ const addContinuation=()=>{
+  p=pdf.addPage([595,842]);
+  p.drawRectangle({x:0,y:805,width:595,height:37,color:navy});
+  p.drawRectangle({x:0,y:805,width:7,height:37,color:red});
+  txt(p,"KERNGAS  |  FORTSETZUNG",30,817,bold,17,rgb(1,1,1));
+  txt(p,"Rechnung "+invoice.number,32,773,bold,12);
+  drawTableHeader(p,737);return 706;
+ };
+ let rowY=Math.min(y-28,550);
+ drawTableHeader(p,rowY);rowY-=31;
  for(const item of items){
   const qty=Number(item.quantityHundredths)/100;
   const descLines=lines(item.description,60);
-  for(let i=0;i<descLines.length;i++){txt(p,descLines[i],38,rowY,font,9);if(i===0){txt(p,String(qty).replace(".",","),376,rowY,font,9);txt(p,euro(item.totalCents),474,rowY,font,9);}rowY-=15;}
+  const height=descLines.length*15+7;
+  if(rowY-height<155)rowY=addContinuation();
+  descLines.forEach((line,i)=>{
+   txt(p,line,38,rowY,font,9);
+   if(i===0){txt(p,String(qty).replace(".",","),376,rowY,font,9);txt(p,euro(item.totalCents),474,rowY,font,9);}
+   rowY-=15;
+  });
   p.drawLine({start:{x:32,y:rowY+5},end:{x:565,y:rowY+5},thickness:.5,color:rgb(.9,.91,.94)});
   rowY-=7;
-  if(rowY<185)break; // Lange Rechnungen werden derzeit bewusst nicht als vollständiger PDF-Export unterstützt.
  }
- const totalY=Math.max(142,rowY-12);
+ if(rowY<175)rowY=addContinuation();
+ const totalY=rowY-19;
  txt(p,"Netto",390,totalY,bold,10);txt(p,euro(invoice.netCents),476,totalY,bold,10);
  txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":"USt. 20 %",390,totalY-19,font,10);
  txt(p,euro(invoice.vatCents),476,totalY-19,font,10);
@@ -48,8 +68,11 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,compan
  txt(p,"GESAMT",390,totalY-48,bold,12);txt(p,euro(invoice.grossCents),476,totalY-48,bold,12);
  if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemaess Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.iban)txt(p,"Bank: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
- if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((l,i)=>txt(p,l,32,64-i*12,font,8,grey));
- txt(p,"KERNGAS | Beleg aus digitaler Verwaltungssoftware",32,26,font,8,grey);
+ if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
+ pdf.getPages().forEach((page,i)=>{
+  txt(page,"KERNGAS | Verwaltungsbeleg",32,26,font,8,grey);
+  txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey);
+ });
  return pdf.save();
 }
 export async function makeOrderPdf(order:any,customer:any,device:any){
