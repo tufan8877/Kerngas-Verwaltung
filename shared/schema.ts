@@ -18,7 +18,7 @@ export const devices=pgTable("kg_devices",{
 export const orders=pgTable("kg_orders",{
  id:serial("id").primaryKey(),customerId:integer("customer_id").notNull().references(()=>customers.id),
  deviceId:integer("device_id").references(()=>devices.id),type:text("type").notNull().default("Wartung"),
- scheduledOn:date("scheduled_on"),status:text("status").notNull().default("open"),
+ scheduledOn:date("scheduled_on"),arrivalFrom:text("arrival_from"),arrivalTo:text("arrival_to"),status:text("status").notNull().default("open"),
  description:text("description").notNull().default(""),findings:text("findings").notNull().default(""),
  workDone:text("work_done").notNull().default(""),technician:text("technician").notNull().default(""),
  laborMinutes:integer("labor_minutes").notNull().default(0),materialNotes:text("material_notes"),
