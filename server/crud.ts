@@ -5,8 +5,9 @@ import {db} from "./db";
 import {customers,devices,orders,contracts,auditEvents,invoices} from "../shared/schema";
 import {makeOrderPdf,sendPdf} from "./pdf";
 
+class InputError extends Error {}
 type Handler=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
-const wrap=(fn:Handler)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(fn(req,res,next)).catch(next);};
+const wrap=(fn:Handler)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(fn(req,res,next)).catch(err=>{if(err instanceof InputError)return res.status(400).json({message:err.message});if(err instanceof z.ZodError)return res.status(400).json({message:"Bitte Eingaben prüfen: "+err.issues.map(i=>i.path.join(".")).join(", ")});next(err);});};
 const id=(s:string)=>{const n=Number(s);if(!Number.isSafeInteger(n)||n<1)throw new Error("Ungueltige ID");return n;};
 const opt=z.string().max(5000).nullable().optional();
 const nullableId=z.coerce.number().int().positive().nullable().optional();
@@ -35,14 +36,14 @@ const contractSchema=z.object({
  intervalMonths:z.coerce.number().int().min(1).max(120).default(12),feeGrossCents:z.coerce.number().int().min(0).default(0),
  status:z.enum(["active","paused","ended"]).default("active"),notes:opt
 }).strict();
-function validateWindow(p:{scheduledOn?:string|null;arrivalFrom?:string|null;arrivalTo?:string|null}){if(p.scheduledOn&&(!p.arrivalFrom||!p.arrivalTo||p.arrivalFrom>=p.arrivalTo))throw new Error("Bitte gueltiges Ankunftszeitfenster angeben (Von < Bis)");if(!p.scheduledOn&&(p.arrivalFrom||p.arrivalTo))throw new Error("Bitte Termindatum angeben");}
+function validateWindow(p:{scheduledOn?:string|null;arrivalFrom?:string|null;arrivalTo?:string|null}){if(p.scheduledOn&&(!p.arrivalFrom||!p.arrivalTo||p.arrivalFrom>=p.arrivalTo))throw new InputError("Bitte gültiges Ankunftszeitfenster angeben (Von muss vor Bis liegen).");if(!p.scheduledOn&&(p.arrivalFrom||p.arrivalTo))throw new InputError("Bitte Termindatum angeben.");}
 async function audit(req:Request,entity:string,entityId:number,action:string){
  await db.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity,entityId,action});
 }
 async function checkDeviceCustomer(customerId:number,deviceId:number|null|undefined){
  if(!deviceId)return;
  const [d]=await db.select().from(devices).where(eq(devices.id,deviceId));
- if(!d||d.customerId!==customerId)throw new Error("Geraet gehoert nicht zu diesem Kunden");
+ if(!d||d.customerId!==customerId)throw new InputError("Das ausgewählte Gerät gehört nicht zu diesem Kunden.");
 }
 export function registerCrud(app:Express){
  app.get("/api/customers",wrap(async(_req,res)=>res.json(await db.select().from(customers).orderBy(desc(customers.id)))));
