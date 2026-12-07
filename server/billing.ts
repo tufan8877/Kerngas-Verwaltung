@@ -72,14 +72,14 @@ export function registerBilling(app:Express){
    if(!Number.isSafeInteger(totalCents)||quantityHundredths<1)throw new Error("Ungueltige Rechnungsposition");
    return {description:item.description,quantityHundredths,unitPriceCents,totalCents};
   });
-  const netCents=rows.reduce((s,r)=>s+r.totalCents,0);
+  const initialNetCents=rows.reduce((s,r)=>s+r.totalCents,0);
   const taxMode=setting?.taxMode||"unset";
-  const vatCents=taxMode==="regular"?Math.round(netCents*.2):0;
+  const initialVatCents=taxMode==="regular"?Math.round(initialNetCents*.2):0;
   if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())return res.status(400).json({message:"Bitte zuerst Firmenadresse und Steuerregelung in den Einstellungen speichern."});
   const issued=today(),method=p.method;
   const invoice=await db.transaction(async tx=>{
    const [created]=await tx.insert(invoices).values({customerId:p.customerId,orderId:p.orderId||null,notes:p.notes||"",
-    taxMode,netCents,vatCents,grossCents:netCents+vatCents}).returning();
+    taxMode,netCents:initialNetCents,vatCents:initialVatCents,grossCents:initialNetCents+initialVatCents}).returning();
    await tx.insert(invoiceItems).values(rows.map(row=>({invoiceId:created.id,...row})));
    const inv=created;
    const [setting]=await tx.select().from(settings).where(eq(settings.id,1));
