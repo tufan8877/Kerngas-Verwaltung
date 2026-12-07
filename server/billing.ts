@@ -89,12 +89,14 @@ export function registerBilling(app:Express){
    const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,inv.id));
    const netCents=items.reduce((s,i)=>s+i.totalCents,0);
    const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
-   const year=Number(issued.slice(0,4));
+   let number:string|undefined;
+   if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");if(order?.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
+   if(!number){const year=Number(issued.slice(0,4));
    await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
    const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
    const next=seq.lastValue+1;
    await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
-   const number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");
+   number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");}
    const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
    const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
    const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
@@ -119,12 +121,14 @@ export function registerBilling(app:Express){
    const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,invoiceId));
    const netCents=items.reduce((s,i)=>s+i.totalCents,0);
    const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
-   const year=Number(issued.slice(0,4));
+   let number:string|undefined;
+   if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");if(order?.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
+   if(!number){const year=Number(issued.slice(0,4));
    await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
    const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
    const next=seq.lastValue+1;
    await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
-   const number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");
+   number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");}
    const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
    const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
    const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
@@ -143,7 +147,7 @@ export function registerBilling(app:Express){
   const [c]=await db.select().from(customers).where(eq(customers.id,i.customerId));
   const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
-  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;sendPdf(res,await makeInvoicePdf(printable,rows,c,company,order?.scheduledOn),(printable.number||"Rechnung")+".pdf");
+  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?.number||undefined},rows,c,company,order?.scheduledOn),(printable.number||"Rechnung")+".pdf");
  }));
  app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
  app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{

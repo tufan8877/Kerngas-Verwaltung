@@ -78,7 +78,7 @@ function App(){
  useEffect(()=>{if(user)void refresh();},[user,year]);
  useEffect(()=>{if(notice){const t=setTimeout(()=>setNotice(""),4500);return()=>clearTimeout(t);}},[notice]);
  const customers=lists.customers||[],devices=lists.devices||[],orders=lists.orders||[],contracts=lists.contracts||[],invoices=lists.invoices||[],expenses=lists.expenses||[],attachments=lists.attachments||[];
- const orderNumber=(o:Row)=>invoices.filter(i=>i.orderId===o.id&&i.status!=="draft"&&i.number).sort((a,b)=>a.id-b.id)[0]?.number||"A-"+o.id;
+ const orderNumber=(o:Row)=>o.number||invoices.filter(i=>i.orderId===o.id&&i.status!=="draft"&&i.number).sort((a,b)=>a.id-b.id)[0]?.number||"A-"+o.id;
  const lookup=(data:Row[],id:any)=>data.find(x=>x.id===Number(id));
  const customerName=(id:any)=>{const c=lookup(customers,id);return c?.companyName||c?.name||("#"+id);};
  const deviceName=(id:any)=>{const d=lookup(devices,id);return d?d.manufacturer+" "+d.model:"–";};

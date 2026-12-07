@@ -21,6 +21,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
  if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
+ if(invoice.orderNumber)txt(p,"Auftragsnummer: "+invoice.orderNumber,32,670,font,9);
  const snap=readSnapshot(invoice.customerSnapshot);
  txt(p,"Rechnung an",32,653,bold,11);
  let y=635;

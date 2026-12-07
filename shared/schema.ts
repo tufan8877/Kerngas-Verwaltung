@@ -16,7 +16,7 @@ export const devices=pgTable("kg_devices",{
  nextServiceOn:date("next_service_on"),notes:text("notes"),createdAt:created()
 },t=>[index("kg_devices_customer_idx").on(t.customerId)]);
 export const orders=pgTable("kg_orders",{
- id:serial("id").primaryKey(),customerId:integer("customer_id").notNull().references(()=>customers.id),
+ id:serial("id").primaryKey(),number:text("number"),customerId:integer("customer_id").notNull().references(()=>customers.id),
  deviceId:integer("device_id").references(()=>devices.id),type:text("type").notNull().default("Wartung"),
  scheduledOn:date("scheduled_on"),arrivalFrom:text("arrival_from"),arrivalTo:text("arrival_to"),status:text("status").notNull().default("open"),
  description:text("description").notNull().default(""),findings:text("findings").notNull().default(""),
@@ -24,7 +24,7 @@ export const orders=pgTable("kg_orders",{
  laborMinutes:integer("labor_minutes").notNull().default(0),materialNotes:text("material_notes"),
  customerSignature:text("customer_signature"),technicianSignature:text("technician_signature"),
  createdAt:created()
-},t=>[index("kg_orders_customer_idx").on(t.customerId)]);
+},t=>[index("kg_orders_customer_idx").on(t.customerId),uniqueIndex("kg_orders_number_unique").on(t.number)]);
 export const contracts=pgTable("kg_contracts",{
  id:serial("id").primaryKey(),customerId:integer("customer_id").notNull().references(()=>customers.id),
  deviceId:integer("device_id").references(()=>devices.id),title:text("title").notNull().default("Jährliche Wartung"),
