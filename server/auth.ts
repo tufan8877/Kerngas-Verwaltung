@@ -11,21 +11,22 @@ export function setupAuth(app:Express){
  if(!secret || secret.length<32) throw new Error("SESSION_SECRET muss mindestens 32 Zeichen haben");
  const Store=pgSession(session);
  app.set("trust proxy",1);
+ const secure=process.env.NODE_ENV==="production"||process.env.RENDER==="true";
  app.use(session({
   store:new Store({pool,createTableIfMissing:true,tableName:"kg_user_sessions"}),
   secret,saveUninitialized:false,resave:false,
-  cookie:{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",maxAge:1000*60*60*12}
+  cookie:{httpOnly:true,secure,sameSite:"lax",maxAge:1000*60*60*4}
  }));
  app.use((req,res,next)=>{
   if(["POST","PUT","PATCH","DELETE"].includes(req.method)){
-   const origin=req.get("origin");if(origin){
+   const origin=req.get("origin");if(req.get("sec-fetch-site")==="cross-site")return res.status(403).json({message:"Ungültiger Ursprung"});if(origin){
     try{if(new URL(origin).host!==req.get("host"))return res.status(403).json({message:"Ungültiger Ursprung"});}
     catch{return res.status(403).json({message:"Ungültiger Ursprung"});}
    }
   }next();
  });
  app.post("/api/auth/login",(req,res)=>{
-  const ip=req.ip||"unknown",now=Date.now(),state=failed.get(ip);
+  const ip=req.ip||"unknown",now=Date.now();for(const [key,value] of failed)if(value.until<=now)failed.delete(key);if(failed.size>=10000&&!failed.has(ip))return res.status(429).json({message:"Bitte später erneut versuchen."});const state=failed.get(ip);
   if(state && state.n>=8 && now<state.until)return res.status(429).json({message:"Zu viele Versuche. Bitte später erneut versuchen."});
   const email=String(req.body?.email||"").trim().toLowerCase();
   const password=String(req.body?.password||"");
@@ -37,10 +38,10 @@ export function setupAuth(app:Express){
   }
   failed.delete(ip);req.session.regenerate(err=>{
    if(err)return res.status(500).json({message:"Login fehlgeschlagen"});
-   req.session.adminEmail=expectedEmail;res.json({email:expectedEmail});
+   req.session.adminEmail=expectedEmail;req.session.save(error=>{if(error)return res.status(500).json({message:"Login fehlgeschlagen"});res.json({email:expectedEmail});});
   });
  });
- app.post("/api/auth/logout",(req,res)=>{req.session.destroy(()=>{res.clearCookie("connect.sid");res.json({ok:true});});});
+ app.post("/api/auth/logout",(req,res)=>{req.session.destroy(()=>{res.clearCookie("connect.sid",{httpOnly:true,secure,sameSite:"lax"});res.json({ok:true});});});
  app.get("/api/auth/user",(req,res)=>req.session.adminEmail?res.json({email:req.session.adminEmail}):res.status(401).json({message:"Nicht angemeldet"}));
 }
 export function requireAdmin(req:Request,res:Response,next:NextFunction){if(!req.session.adminEmail)return res.status(401).json({message:"Nicht angemeldet"});next();}
