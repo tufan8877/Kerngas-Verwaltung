@@ -26,7 +26,7 @@ export function setupAuth(app:Express){
   }next();
  });
  app.post("/api/auth/login",(req,res)=>{
-  const ip=req.ip||"unknown",now=Date.now();for(const [key,value] of failed)if(value.until<=now)failed.delete(key);if(failed.size>=10000&&!failed.has(ip))return res.status(429).json({message:"Bitte später erneut versuchen."});const state=failed.get(ip);
+  const ip=req.ip||"unknown",now=Date.now();failed.forEach((value,key)=>{if(value.until<=now)failed.delete(key);});if(failed.size>=10000&&!failed.has(ip))return res.status(429).json({message:"Bitte später erneut versuchen."});const state=failed.get(ip);
   if(state && state.n>=8 && now<state.until)return res.status(429).json({message:"Zu viele Versuche. Bitte später erneut versuchen."});
   const email=String(req.body?.email||"").trim().toLowerCase();
   const password=String(req.body?.password||"");
