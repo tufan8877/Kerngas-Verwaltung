@@ -2,7 +2,7 @@ import type {Express,Request,Response,NextFunction} from "express";
 import {z} from "zod";
 import {eq,desc} from "drizzle-orm";
 import {db} from "./db";
-import {customers,devices,orders,contracts,auditEvents} from "../shared/schema";
+import {customers,devices,orders,contracts,auditEvents,invoices} from "../shared/schema";
 import {makeOrderPdf,sendPdf} from "./pdf";
 
 type Handler=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
@@ -56,7 +56,7 @@ export function registerCrud(app:Express){
  app.get("/api/orders",wrap(async(_req,res)=>res.json(await db.select().from(orders).orderBy(desc(orders.id)))));
  app.post("/api/orders",wrap(async(req,res)=>{const p=orderSchema.parse(req.body);validateWindow(p);await checkDeviceCustomer(p.customerId,p.deviceId);const [row]=await db.insert(orders).values(p).returning();await audit(req,"order",row.id,"created");res.status(201).json(row);}));
  app.put("/api/orders/:id",wrap(async(req,res)=>{const p=orderSchema.partial().parse(req.body);const current=(await db.select().from(orders).where(eq(orders.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Auftrag nicht gefunden"});validateWindow({...current,...p});await checkDeviceCustomer(p.customerId??current.customerId,p.deviceId===undefined?current.deviceId:p.deviceId);const [row]=await db.update(orders).set(p).where(eq(orders.id,current.id)).returning();await audit(req,"order",row.id,"updated");res.json(row);}));
- app.get("/api/orders/:id/pdf",wrap(async(req,res)=>{const [o]=await db.select().from(orders).where(eq(orders.id,id(req.params.id)));if(!o)return res.status(404).json({message:"Auftrag nicht gefunden"});const [c]=await db.select().from(customers).where(eq(customers.id,o.customerId));const d=o.deviceId?(await db.select().from(devices).where(eq(devices.id,o.deviceId)))[0]:null;sendPdf(res,await makeOrderPdf(o,c,d),"Kerngas-Arbeitsbericht-"+o.id+".pdf");}));
+ app.get("/api/orders/:id/pdf",wrap(async(req,res)=>{const [o]=await db.select().from(orders).where(eq(orders.id,id(req.params.id)));if(!o)return res.status(404).json({message:"Auftrag nicht gefunden"});const [c]=await db.select().from(customers).where(eq(customers.id,o.customerId));const d=o.deviceId?(await db.select().from(devices).where(eq(devices.id,o.deviceId)))[0]:null;const linked=(await db.select().from(invoices).where(eq(invoices.orderId,o.id))).filter(i=>i.status!=="draft"&&i.number).sort((a,b)=>a.id-b.id);const number=linked[0]?.number||"A-"+o.id;sendPdf(res,await makeOrderPdf({...o,reportNumber:number},c,d),"Kerngas-Arbeitsbericht-"+number+".pdf");}));
 
  app.get("/api/contracts",wrap(async(_req,res)=>res.json(await db.select().from(contracts).orderBy(desc(contracts.id)))));
  app.post("/api/contracts",wrap(async(req,res)=>{const p=contractSchema.parse(req.body);await checkDeviceCustomer(p.customerId,p.deviceId);const [row]=await db.insert(contracts).values(p).returning();await audit(req,"contract",row.id,"created");res.status(201).json(row);}));
