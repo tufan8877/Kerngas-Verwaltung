@@ -61,11 +61,12 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  }
  if(rowY<175)rowY=addContinuation();
  const totalY=rowY-19;
- txt(p,"Netto",390,totalY,bold,10);txt(p,euro(invoice.netCents),476,totalY,bold,10);
- txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":invoice.taxMode==="regular"?"USt. 20 %":"USt. (nicht festgelegt)",390,totalY-19,font,10);
- txt(p,euro(invoice.vatCents),476,totalY-19,font,10);
- p.drawLine({start:{x:385,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
- txt(p,"GESAMT",390,totalY-48,bold,12);txt(p,euro(invoice.grossCents),476,totalY-48,bold,12);
+ const rightAmount=(value:number,y:number,f:typeof font,size:number)=>{const label=euro(value);txt(p,label,563-f.widthOfTextAtSize(label,size),y,f,size);};
+ txt(p,"Netto",330,totalY,bold,10);rightAmount(invoice.netCents,totalY,bold,10);
+ txt(p,invoice.taxMode==="small_business"?"USt. (befreit)":invoice.taxMode==="regular"?"USt. 20 %":"USt. (nicht festgelegt)",330,totalY-19,font,10);
+ rightAmount(invoice.vatCents,totalY-19,font,10);
+ p.drawLine({start:{x:325,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
+ txt(p,"GESAMT",330,totalY-48,bold,12);rightAmount(invoice.grossCents,totalY-48,bold,12);
  if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemaess Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.iban)txt(p,"Bank: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
  if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
