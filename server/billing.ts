@@ -75,6 +75,7 @@ export function registerBilling(app:Express){
   const netCents=rows.reduce((s,r)=>s+r.totalCents,0);
   const taxMode=setting?.taxMode||"unset";
   const vatCents=taxMode==="regular"?Math.round(netCents*.2):0;
+  if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())return res.status(400).json({message:"Bitte zuerst Firmenadresse und Steuerregelung in den Einstellungen speichern."});
   const issued=today(),method=p.method;
   const invoice=await db.transaction(async tx=>{
    const [created]=await tx.insert(invoices).values({customerId:p.customerId,orderId:p.orderId||null,notes:p.notes||"",
@@ -85,7 +86,7 @@ export function registerBilling(app:Express){
    if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())throw new Error("Firmendaten/Steuerregelung zuerst in Einstellungen vervollstaendigen");
    const [c]=await tx.select().from(customers).where(eq(customers.id,inv.customerId));
    if(!c||!c.street||!c.postalCode||!c.city)throw new Error("Vollstaendige Kundenadresse erforderlich");
-   const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.inv.id,inv.id));
+   const items=await tx.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,inv.id));
    const netCents=items.reduce((s,i)=>s+i.totalCents,0);
    const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
    const year=Number(issued.slice(0,4));
