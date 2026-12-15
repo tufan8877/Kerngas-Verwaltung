@@ -128,7 +128,7 @@ function App(){
   if(["startOn","nextDueOn","paidOn","issuedOn","scheduledOn","nextServiceOn"].includes(key))return pretty(v);
   return v===null||v===undefined||v===""?"–":String(v);
  }
- function removeEntity(kind:Kind,row:Row){if(busy)return;if(confirm("Datensatz #"+row.id+" wirklich dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden."))void run(()=>api(configs[kind].endpoint+"/"+row.id,{method:"DELETE"}),"Datensatz gelöscht");}
+ function removeEntity(kind:Kind,row:Row){if(busy)return;let suffix="";let message="Datensatz #"+row.id+" wirklich dauerhaft löschen?";if(kind==="customers"){const ds=devices.filter(d=>d.customerId===row.id),os=orders.filter(o=>o.customerId===row.id),cs=contracts.filter(c=>c.customerId===row.id),is=invoices.filter(i=>i.customerId===row.id);if(is.length){setError("Kunde besitzt "+is.length+" Rechnung(en). Diese müssen erhalten bleiben.");return;}message+="\nMitgelöscht werden: "+ds.length+" Geräte, "+os.length+" Aufträge/Serviceberichte, "+cs.length+" Wartungsverträge.";suffix="?cascade=true";}if(confirm(message+"\nDiese Aktion kann nicht rückgängig gemacht werden."))void run(()=>api(configs[kind].endpoint+"/"+row.id+suffix,{method:"DELETE"}),"Datensatz gelöscht");}
  function table(kind:Kind){
   const cfg=configs[kind],arr=lists[kind]||[],filtered=arr.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(search.toLowerCase()))||customerName(r.customerId).toLowerCase().includes(search.toLowerCase()));
   return <><div className="section-head"><div><p className="eyebrow">KERNGAS / VERWALTUNG</p><h1>{cfg.title}</h1><p className="subtle">{arr.length} Einträge verwalten</p></div><button className="btn primary" onClick={()=>openNew(kind)}><Plus size={18}/> Neu anlegen</button></div>
