@@ -60,6 +60,14 @@ export function registerBilling(app:Express){
  app.get("/api/settings",wrap(async(_req,res)=>{const [s]=await db.select().from(settings).where(eq(settings.id,1));res.json(s||{id:1,...defaults});}));
  app.put("/api/settings",wrap(async(req,res)=>{const p=settingSchema.parse(req.body);const [row]=await db.insert(settings).values({id:1,...p}).onConflictDoUpdate({target:settings.id,set:p}).returning();await audit(req,"settings",1,"updated");res.json(row);}));
 
+ app.delete("/api/invoices/:id/test",wrap(async(req,res)=>{
+ if(req.body?.confirmation!=="TESTRECHNUNG")return res.status(400).json({message:"Bestätigung erforderlich."});
+ const n=id(req.params.id);const removed=await db.transaction(async tx=>{
+ const [inv]=await tx.select().from(invoices).where(eq(invoices.id,n)).for("update");if(!inv)return false;
+ await tx.delete(payments).where(eq(payments.invoiceId,n));await tx.delete(invoiceItems).where(eq(invoiceItems.invoiceId,n));await tx.delete(invoices).where(eq(invoices.id,n));
+ await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:n,action:"test_deleted",summary:inv.number||""});return true;
+ });if(!removed)return res.status(404).json({message:"Rechnung nicht gefunden"});return res.json({ok:true});
+ }));
  app.get("/api/invoices",wrap(async(_req,res)=>res.json(await loadInvoices())));
  app.post("/api/invoices",wrap(async(req,res)=>{
   const p=draftSchema.parse(req.body);
