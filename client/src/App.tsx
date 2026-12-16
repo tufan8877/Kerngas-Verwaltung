@@ -52,7 +52,7 @@ const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];end
  {key:"phone",label:"Telefon"},{key:"email",label:"Geschäftliche E-Mail",type:"email"},{key:"website",label:"Webseite"},
  {key:"iban",label:"IBAN"},{key:"bic",label:"BIC"},{key:"uid",label:"UID (falls vorhanden)"},
  {key:"taxMode",label:"Steuerliche Behandlung",type:"select",options:[["unset","Noch nicht festgelegt"],["regular","Regelbesteuerung: 20 % USt."],["small_business","Kleinunternehmerregelung: ohne USt."]]},
- {key:"invoicePrefix",label:"Rechnungspräfix"},{key:"footer",label:"Rechnungsfußtext",type:"textarea"}]}
+ {key:"invoicePrefix",label:"Rechnungspräfix",help:"Optional, Standard: KG"},{key:"footer",label:"Rechnungsfußtext",type:"textarea"}]}
 };
 function Signature({value,onChange}:{value?:string|null;onChange:(v:string|null)=>void}){
  const ref=useRef<HTMLCanvasElement>(null),active=useRef<number|null>(null),last=useRef<[number,number]>([0,0]),emitted=useRef<string|null>(null);
@@ -102,7 +102,7 @@ function App(){
   if(f.type==="signature")v=v||null;
   p[f.key]=v===undefined?null:v;
  }
- if(kind==="settings"){await run(()=>api("/settings",{method:"PUT",body:JSON.stringify(p)}));return;}
+ if(kind==="settings"){setBusy(true);setError("");setNotice("");try{for(const f of configs.settings.fields)p[f.key]=String(draft[f.key]??"");p.invoicePrefix=String(p.invoicePrefix||"KG").trim().toUpperCase()||"KG";p.taxMode=p.taxMode||"unset";const saved=await api("/settings",{method:"PUT",body:JSON.stringify(p)});setDraft(saved);setNotice("Firmeneinstellungen gespeichert");}catch(e:any){setError(e.message);}finally{setBusy(false);}return;}
  const path=configs[kind].endpoint+(editingId?"/"+editingId:"");
  await run(()=>api(path,{method:editingId?"PUT":"POST",body:JSON.stringify(p)}));}
  function field(f:F){const v=draft[f.key]??"",change=(val:any)=>setDraft(x=>({...x,[f.key]:val}));let control:React.ReactNode;
