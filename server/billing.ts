@@ -16,7 +16,7 @@ const settingSchema=z.object({
  companyName:z.string().min(2).max(200),address:z.string().max(400),phone:z.string().max(100),
  email:z.string().max(200),website:z.string().max(200),iban:z.string().max(100),bic:z.string().max(50),
  uid:z.string().max(50),taxMode:z.enum(["unset","regular","small_business"]),
- invoicePrefix:z.string().regex(/^[A-Z0-9-]{1,10}$/),footer:z.string().max(500)
+ invoicePrefix:z.preprocess(v=>typeof v==="string"?(v.trim().toUpperCase()||"KG"):v,z.string().regex(/^[A-Z0-9-]{1,10}$/)),footer:z.string().max(500)
 }).strict();
 const defaults={companyName:"KERNGAS Gasgeraeteservice",address:"",phone:"",email:"",website:"kerngas.at",iban:"",bic:"",uid:"",taxMode:"unset" as const,invoicePrefix:"KG",footer:""};
 const draftSchema=z.object({
@@ -58,7 +58,7 @@ async function accounting(year:number){
 }
 export function registerBilling(app:Express){
  app.get("/api/settings",wrap(async(_req,res)=>{const [s]=await db.select().from(settings).where(eq(settings.id,1));res.json(s||{id:1,...defaults});}));
- app.put("/api/settings",wrap(async(req,res)=>{const p=settingSchema.parse(req.body);const [row]=await db.insert(settings).values({id:1,...p}).onConflictDoUpdate({target:settings.id,set:p}).returning();await audit(req,"settings",1,"updated");res.json(row);}));
+ app.put("/api/settings",wrap(async(req,res)=>{const parsed=settingSchema.safeParse(req.body);if(!parsed.success)return res.status(400).json({message:"Ungültige Firmeneinstellungen: "+parsed.error.issues.map(x=>x.path.join(".")+": "+x.message).join("; ")});const p=parsed.data;const row=await db.transaction(async tx=>{const [saved]=await tx.insert(settings).values({id:1,...p}).onConflictDoUpdate({target:settings.id,set:p}).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"settings",entityId:1,action:"updated",summary:""});return saved;});res.json(row);}));
 
  app.delete("/api/invoices/:id/test",wrap(async(req,res)=>{
  if(req.body?.confirmation!=="TESTRECHNUNG")return res.status(400).json({message:"Bestätigung erforderlich."});
