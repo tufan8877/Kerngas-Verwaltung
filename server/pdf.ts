@@ -19,7 +19,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
  txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
- txt(p,"Faellig am: "+(invoice.dueOn||""),32,704,font);
+ txt(p,"Fällig am: "+(invoice.dueOn||""),32,704,font);
  if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
  if(invoice.orderNumber)txt(p,"Auftragsnummer: "+invoice.orderNumber,32,670,font,9);
  const snap=readSnapshot(invoice.customerSnapshot);
@@ -28,11 +28,21 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
  for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
  const cs=readSnapshot(invoice.companySnapshot);
- if(cs.companyName&&!/^kerngas\s+gasger[aä]eteservice$/i.test(cs.companyName))txt(p,cs.companyName,344,745,bold,11);
- let cy=745;for(const line of lines(cs.address||"",33)){txt(p,line,344,cy,font,9);cy-=14;}
- if(cs.phone){txt(p,"Tel: "+cs.phone,344,cy,font,9);cy-=14;}
- if(cs.email){txt(p,cs.email,344,cy,font,9);cy-=14;}
- if(cs.uid){txt(p,"UID: "+cs.uid,344,cy,font,9);cy-=14;}
+ let cy=742;
+ const companyLine=(value:unknown,f:PDFFont,size:number)=>{
+  const words=clean(value).split(/\s+/).filter(Boolean);
+  let line="";
+  for(const word of words){
+   const next=line?line+" "+word:word;
+   if(line&&f.widthOfTextAtSize(next,size)>218){txt(p,line,344,cy,f,size);cy-=15;line=word;}else line=next;
+  }
+  if(line){txt(p,line,344,cy,f,size);cy-=15;}
+ };
+ companyLine(cs.companyName||"KERNGAS Gasgeräteservice",bold,11);
+ companyLine(cs.address,font,9);
+ if(cs.phone)companyLine("Tel: "+cs.phone,font,9);
+ if(cs.email)companyLine(cs.email,font,9);
+ if(cs.uid)companyLine("UID: "+cs.uid,font,9);
  const drawTableHeader=(page:PDFPage,at:number)=>{
   page.drawRectangle({x:28,y:at-7,width:539,height:25,color:navy});
   txt(page,"Leistung",38,at,bold,9,rgb(1,1,1));
@@ -45,7 +55,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
   txt(p,"Rechnung "+invoice.number,32,773,bold,12);
   drawTableHeader(p,737);return 706;
  };
- let rowY=Math.min(y-28,550);
+ let rowY=Math.min(y-28,cy-28,550);
  drawTableHeader(p,rowY);rowY-=31;
  for(const item of items){
   const qty=Number(item.quantityHundredths)/100;
@@ -68,7 +78,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  rightAmount(invoice.vatCents,totalY-19,font,10);
  p.drawLine({start:{x:325,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
  txt(p,"GESAMT",330,totalY-48,bold,12);rightAmount(invoice.grossCents,totalY-48,bold,12);
- if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemaess Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
+ if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.iban)txt(p,"Bank: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
  if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
  pdf.getPages().forEach((page,i)=>{
