@@ -155,7 +155,7 @@ export function registerBilling(app:Express){
   const [c]=await db.select().from(customers).where(eq(customers.id,i.customerId));
   const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
-  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?.number||undefined},rows,c,company,order?.scheduledOn),(printable.number||"Rechnung")+".pdf");
+  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;const paymentRows=await db.select().from(payments).where(eq(payments.invoiceId,i.id));sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?.number||undefined},rows,c,company,order?.scheduledOn,paymentRows),(printable.number||"Rechnung")+".pdf");
  }));
  app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
  app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{
