@@ -21,10 +21,9 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  txt(p,"Fällig am: "+(invoice.dueOn||""),32,704,font);
  if(serviceDate)txt(p,"Leistungsdatum: "+serviceDate,32,686,font);
- if(invoice.orderNumber)txt(p,"Auftragsnummer: "+invoice.orderNumber,32,670,font,9);
  const snap=readSnapshot(invoice.customerSnapshot);
- txt(p,"Rechnung an",32,653,bold,11);
- let y=635;
+ txt(p,"Rechnung an",32,670,bold,11);
+ let y=652;
  for(const line of lines(snap.name||customer?.name||"",56)){txt(p,line,32,y,font);y-=16;}
  for(const line of lines(snap.address||"",56)){txt(p,line,32,y,font);y-=16;}
  const cs=readSnapshot(invoice.companySnapshot);
