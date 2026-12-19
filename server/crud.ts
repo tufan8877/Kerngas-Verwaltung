@@ -26,7 +26,7 @@ const sig=z.string().max(290000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$
 const orderSchema=z.object({
  customerId:z.coerce.number().int().positive(),deviceId:nullableId,type:z.string().min(1).max(120).default("Wartung"),
  scheduledOn:optionalDate,arrivalFrom:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),arrivalTo:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),status:z.enum(["open","in_progress","done","cancelled"]).default("open"),
- description:z.string().max(5000).default(""),findings:z.string().max(5000).default(""),workDone:z.string().max(5000).default(""),
+ description:z.string().max(5000).default(""),findings:z.string().max(5000).default(""),workDone:z.string().max(12000).default(""),
  technician:z.string().max(180).default(""),laborMinutes:z.coerce.number().int().min(0).max(999999).default(0),
  materialNotes:opt,customerSignature:sig,technicianSignature:sig
 }).strict();
@@ -76,3 +76,4 @@ export function registerCrud(app:Express){
  app.delete("/api/orders/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="order"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(orders).where(eq(orders.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
  app.delete("/api/contracts/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="contract"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(contracts).where(eq(contracts.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"contract",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
 }
+
