@@ -1,3 +1,4 @@
+import {customerNumber,findCustomerByNumber,customerAddress} from "../../shared/customer-number";
 import {logoDataUrl} from "../../shared/kerngas-logo";
 import {useEffect,useMemo,useRef,useState,type PointerEvent} from "react";
 import {buildCustomerRecords,searchCustomerRecords,type CustomerRecord} from "./lib/customer-search";
@@ -18,7 +19,7 @@ async function api(path:string,options:RequestInit={}):Promise<any>{
  return data;
 }
 const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];endpoint:string}>={
- customers:{title:"Kunden",endpoint:"/customers",columns:[["name","Name"],["kind","Typ"],["street","Straße"],["city","Ort"],["phone","Telefon"]],
+ customers:{title:"Kunden",endpoint:"/customers",columns:[["customerNumber","Kundennummer"],["name","Name"],["kind","Typ"],["street","Straße"],["city","Ort"],["phone","Telefon"]],
  fields:[{key:"kind",label:"Kundentyp",type:"select",options:[["private","Privatkunde"],["business","Geschäftskunde"]]},{key:"name",label:"Name / Ansprechpartner",required:true},
  {key:"companyName",label:"Firma"},{key:"street",label:"Straße und Hausnummer",required:true},{key:"postalCode",label:"PLZ",required:true},{key:"city",label:"Ort",required:true},
  {key:"stair",label:"Stiege"},{key:"door",label:"Tür / Top"},{key:"phone",label:"Telefon",type:"tel"},{key:"email",label:"E-Mail",type:"email"},
@@ -28,7 +29,7 @@ const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];end
  {key:"serialNumber",label:"Seriennummer"},{key:"manufactureYear",label:"Baujahr",type:"number"},{key:"powerKw",label:"Leistung (kW)"},
  {key:"location",label:"Aufstellort"},{key:"lastServiceOn",label:"Letzte Wartung",type:"date"},{key:"nextServiceOn",label:"Nächste Wartung",type:"date"},
  {key:"notes",label:"Technische Hinweise",type:"textarea"}]},
- orders:{title:"Serviceaufträge",endpoint:"/orders",columns:[["id","Auftragsnummer"],["customerId","Kunde"],["type","Leistung"],["scheduledOn","Termin"],["status","Status"]],
+ orders:{title:"Serviceaufträge",endpoint:"/orders",columns:[["id","Auftragsnummer"],["customerId","Kunde"],["customerAddress","Adresse"],["type","Leistung"],["scheduledOn","Termin"],["status","Status"]],
  fields:[{key:"customerId",label:"Kunde",type:"customer",required:true},{key:"deviceId",label:"Gerät",type:"device"},{key:"type",label:"Auftragsart",type:"select",options:[["Wartung","Wartung"],["Reparatur","Reparatur"],["Störung","Störung"],["Überprüfung","Überprüfung"],["Sonstiges","Sonstiges"]]},
  {key:"scheduledOn",label:"Termin",type:"date"},{key:"arrivalFrom",label:"Ankunft von",type:"time"},{key:"arrivalTo",label:"Ankunft bis",type:"time"},{key:"status",label:"Status",type:"select",options:[["open","Offen"],["in_progress","In Arbeit"],["done","Erledigt"],["cancelled","Storniert"]]},
  {key:"technician",label:"Techniker"},{key:"laborMinutes",label:"Arbeitszeit (Minuten)",type:"number"},
@@ -163,7 +164,7 @@ function App(){
   const keys=["customers","devices","orders","contracts","invoices","expenses","attachments","payments"];
   const results=await Promise.allSettled([...keys.map(k=>api("/"+k)),api("/dashboard"),api("/accounting?year="+year)]);setLists(old=>({...old,...Object.fromEntries(keys.flatMap((k,i)=>{const r=results[i];return r.status==="fulfilled"?[[k,r.value]]:[];}))}));const d=results[keys.length],a=results[keys.length+1];if(d.status==="fulfilled")setStats(d.value);else setStats({});if(a.status==="fulfilled")setAccounting(a.value);const failed=results.flatMap((r,i)=>r.status==="rejected"?[(keys[i]|| (i===keys.length?"Dashboard":"Buchhaltung"))+": "+r.reason.message]:[]);setError(failed.join(" | "));
  }catch(e:any){setError(e.message);}finally{setLoading(false);}}
- async function run(fn:()=>Promise<any>,success="Gespeichert"){setBusy(true);setError("");try{await fn();setNotice(success);setModal(null);await refresh();}catch(e:any){setError(e.message);}finally{setBusy(false);}}
+ async function run(fn:()=>Promise<any>,success:string|((saved:any)=>string)="Gespeichert"){setBusy(true);setError("");try{const saved=await fn();setNotice(typeof success==="function"?success(saved):success);setModal(null);await refresh();}catch(e:any){setError(e.message);}finally{setBusy(false);}}
  async function login(e:React.FormEvent){e.preventDefault();setBusy(true);setError("");try{const u=await api("/auth/login",{method:"POST",body:JSON.stringify({email,password})});setUser(u.email);setPassword("");}catch(e:any){setError(e.message);}finally{setBusy(false);}}
  async function logout(){await api("/auth/logout",{method:"POST"}).catch(()=>{});setCustomerId(null);setSearch("");setLists({});setStats({});setUser(null);}
  function openNew(kind:Kind){setEditingId(null);const defaults:Row={kind:"private",city:"Wien",status:kind==="orders"?"open":"active",type:"Wartung",
@@ -171,7 +172,10 @@ function App(){
   nextDueOn:dateToday(),laborMinutes:0,invoicePrefix:"KG",taxMode:"unset"};
   setDraft({...Object.fromEntries(configs[kind].fields.map(f=>[f.key,defaults[f.key]??(f.type==="money"?0:"")])),...(kind==="orders"?{_inspection:blankInspection()}: {})});setModal(kind);setError("");}
  function openEdit(kind:Kind,row:Row){setEditingId(row.id||null);setDraft({...row,...Object.fromEntries(configs[kind].fields.filter(f=>f.type==="money").map(f=>[f.key,Number(row[f.key]||0)/100])),...(kind==="orders"?{_inspection:parseInspection(String(row.workDone||""))||(!row.workDone&&!row.customerSignature&&!row.technicianSignature?blankInspection():null)}:{})});setModal(kind);setError("");}
- async function saveEntity(kind:Kind,e:React.FormEvent){e.preventDefault();const p:Row={};for(const f of configs[kind].fields){
+ async function saveEntity(kind:Kind,e:React.FormEvent){e.preventDefault();
+ if(["orders","devices","contracts"].includes(kind)&&!lookup(customers,draft.customerId)){setError("Bitte eine gültige Kundennummer eingeben.");return;}
+ if(["orders","contracts"].includes(kind)&&draft.deviceId&&Number(lookup(devices,draft.deviceId)?.customerId)!==Number(draft.customerId)){setError("Das Gerät gehört nicht zum ausgewählten Kunden.");return;}
+ const p:Row={};for(const f of configs[kind].fields){
   let v=draft[f.key];if(f.type==="money")v=Math.round(Number(v||0)*100);
   if(["customer","device","number"].includes(f.type||""))v=v===""||v===null?null:Number(v);
   if(f.type==="date"||f.type==="time")v=v||null;
@@ -186,32 +190,49 @@ function App(){
  }
  if(kind==="orders"&&editingId){
   const original=lookup(orders,editingId);
-  if(original&&String(original.workDone||"")!==String(p.workDone||"")&&["customerSignature","technicianSignature"].some(key=>original[key]&&original[key]===p[key])){
+  if(original&&(String(original.workDone||"")!==String(p.workDone||"")||Number(original.customerId)!==Number(p.customerId)||Number(original.deviceId||0)!==Number(p.deviceId||0))&&["customerSignature","technicianSignature"].some(key=>original[key]&&original[key]===p[key])){
    setError("Der Arbeitsbericht wurde geändert. Bitte die vorhandenen Unterschriften löschen und für die geänderte Fassung neu erfassen.");return;
   }
  }
  if(kind==="settings"){setBusy(true);setError("");setNotice("");try{for(const f of configs.settings.fields)p[f.key]=String(draft[f.key]??"");p.invoicePrefix=String(p.invoicePrefix||"KG").trim().toUpperCase()||"KG";p.taxMode=p.taxMode||"unset";const saved=await api("/settings",{method:"PUT",body:JSON.stringify(p)});setDraft(saved);setNotice("Firmeneinstellungen gespeichert");}catch(e:any){setError(e.message);}finally{setBusy(false);}return;}
  const path=configs[kind].endpoint+(editingId?"/"+editingId:"");
+ if(kind==="customers"&&!editingId){
+  await run(async()=>{const saved=await api(path,{method:"POST",body:JSON.stringify(p)});return saved;},saved=>"Kunde angelegt · Kundennummer: "+customerNumber(saved));return;
+ }
  await run(()=>api(path,{method:editingId?"PUT":"POST",body:JSON.stringify(p)}));}
  function field(f:F){const v=draft[f.key]??"",change=(val:any)=>setDraft(x=>({...x,[f.key]:val}));let control:React.ReactNode;
+  if(f.type==="customer"){
+   const c=lookup(customers,draft.customerId),query=String(draft._customerNumberQuery??(c?customerNumber(c):""));
+   return <div key={f.key} className="field wide" style={{gap:10}}>
+    <label className="field"><span>Kundennummer *</span><input required={f.required} value={query} placeholder="Kundennummer eingeben" autoComplete="off" aria-invalid={!!query&&!c} onChange={e=>{
+     const q=e.target.value,match=findCustomerByNumber(customers,q);
+     setDraft(d=>({...d,_customerNumberQuery:q,customerId:match?.id??"",...(Number(d.customerId)!==Number(match?.id)?{deviceId:""}:{})}));setError("");
+    }}/></label>
+    {c?<div style={{background:"#f3f6f9",border:"1px solid #dfe6ed",borderRadius:10,padding:14,display:"grid",gap:6}} aria-live="polite">
+     <strong>{customerName(c.id)}</strong>{c.companyName&&c.name!==c.companyName&&<small>{c.name}</small>}
+     <div><span>Adresse: </span>{customerAddress(c)||"–"}</div><div><span>Telefon: </span>{c.phone||"–"}</div><div><span>E-Mail: </span>{c.email||"–"}</div>
+    </div>:<small aria-live="polite">{query?"Keine übereinstimmende Kundennummer gefunden.":"Die Kundendaten werden automatisch übernommen."}</small>}
+   </div>;
+  }
   if(modal==="orders"&&f.key==="workDone"){
    if(draft._inspection)return <div key={f.key} className="field wide"><InspectionEditor report={draft._inspection} onChange={r=>setDraft(d=>({...d,_inspection:r}))}/><button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,workDone:formatInspection(d._inspection),_inspection:null}))}>Als Freitext bearbeiten</button></div>;
    return <div key={f.key} className="field wide"><label className="field"><span>{f.label}</span><textarea rows={8} value={v} onChange={e=>change(e.target.value)}/></label>{(!String(v).trim()||parseInspection(String(v)))&&<button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,_inspection:parseInspection(String(d.workDone||""))||blankInspection()}))}>Feste Prüfliste verwenden</button>}</div>;
   }
   if(f.type==="signature")control=<Signature value={v} onChange={change}/>;
   else if(f.type==="textarea")control=<textarea rows={3} value={v} onChange={e=>change(e.target.value)}/>;
-  else if(["select","customer","device"].includes(f.type||"")){
+  else if(["select","device"].includes(f.type||"")){
    let opts:[string,string][]=[];
    if(f.type==="select")opts=f.options||[];
-   if(f.type==="customer")opts=customers.map(c=>[String(c.id),c.companyName||c.name]);
-   if(f.type==="device")opts=devices.filter(d=>!draft.customerId||Number(d.customerId)===Number(draft.customerId)).map(d=>[String(d.id),d.manufacturer+" "+d.model+" (#"+d.id+")"]);
-   control=<select value={v} required={f.required} onChange={e=>change(e.target.value)}><option value="">Bitte auswählen</option>{opts.map(([k,label])=><option key={k} value={k}>{label}</option>)}</select>;
+   if(f.type==="device")opts=devices.filter(d=>!!draft.customerId&&Number(d.customerId)===Number(draft.customerId)).map(d=>[String(d.id),d.manufacturer+" "+d.model+" (#"+d.id+")"]);
+   control=<select value={v} required={f.required} disabled={f.type==="device"&&!draft.customerId} onChange={e=>change(e.target.value)}><option value="">{f.type==="device"&&!draft.customerId?"Zuerst Kundennummer eingeben":"Bitte auswählen"}</option>{opts.map(([k,label])=><option key={k} value={k}>{label}</option>)}</select>;
   }else control=<input type={f.type==="money"?"number":f.type||"text"} min={f.type==="number"||f.type==="money"?0:undefined} step={f.type==="money"?"0.01":f.type==="number"?"1":undefined} value={v} required={f.required||(f.type==="time"&&!!draft.scheduledOn)} onChange={e=>change(e.target.value)}/>;
   if(f.type==="signature")return <div key={f.key} className="field wide"><span>{f.label}</span>{control}</div>;
   return <label key={f.key} className={"field "+(f.type==="textarea"||f.type==="signature"?"wide":"")}><span>{f.label}{f.required&&" *"}</span>{control}{f.help&&<small>{f.help}</small>}</label>;
  }
  function display(row:Row,key:string){
   const v=row[key];
+  if(key==="customerNumber")return customerNumber(row);
+  if(key==="customerAddress"){const c=lookup(customers,row.customerId);return c?customerAddress(c):"–";}
   if(key==="customerId")return customerName(v);
   if(key==="deviceId")return deviceName(v);
   if(key==="status"||key==="kind")return key==="status"?<Badge value={v}/>:v==="private"?"Privat":"Firma";
@@ -223,7 +244,7 @@ function App(){
  }
  function removeEntity(kind:Kind,row:Row){if(busy)return;let suffix="";let message="Datensatz #"+row.id+" wirklich dauerhaft löschen?";if(kind==="customers"){const ds=devices.filter(d=>d.customerId===row.id),os=orders.filter(o=>o.customerId===row.id),cs=contracts.filter(c=>c.customerId===row.id),is=invoices.filter(i=>i.customerId===row.id);if(is.length){setError("Kunde besitzt "+is.length+" Rechnung(en). Diese müssen erhalten bleiben.");return;}message+="\nMitgelöscht werden: "+ds.length+" Geräte, "+os.length+" Aufträge/Serviceberichte, "+cs.length+" Wartungsverträge.";suffix="?cascade=true";}if(confirm(message+"\nDiese Aktion kann nicht rückgängig gemacht werden."))void run(()=>api(configs[kind].endpoint+"/"+row.id+suffix,{method:"DELETE"}),"Datensatz gelöscht");}
  function table(kind:Kind){
-  const cfg=configs[kind],arr=lists[kind]||[],filtered=kind==="customers"?matchingCustomers.map(r=>r.customer):arr.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(search.toLowerCase()))||customerName(r.customerId).toLowerCase().includes(search.toLowerCase()));
+  const cfg=configs[kind],arr=lists[kind]||[],filtered=kind==="customers"?matchingCustomers.map(r=>r.customer):arr.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(search.toLowerCase()))||customerName(r.customerId).toLowerCase().includes(search.toLowerCase())||(()=>{const c=lookup(customers,r.customerId);return !!c&&(customerNumber(c).includes(search.trim())||customerAddress(c).toLowerCase().includes(search.toLowerCase()));})());
   return <><div className="section-head"><div><p className="eyebrow">KERNGAS / VERWALTUNG</p><h1>{cfg.title}</h1><p className="subtle">{arr.length} Einträge verwalten</p></div><button className="btn primary" onClick={()=>openNew(kind)}><Plus size={18}/> Neu anlegen</button></div>
    <div className="panel"><div className="table-actions"><div className="searchbox"><Search size={17}/><input aria-label="Suchen" placeholder={kind==="customers"?"Name, Adresse, Rechnungsnummer …":"Suchen …"} value={search} onChange={e=>setSearch(e.target.value)}/></div><button className="btn ghost" onClick={()=>void refresh()}><RefreshCw size={16}/> Aktualisieren</button></div>
    <div className="table-scroll"><table><thead><tr>{cfg.columns.map(([,label])=><th key={label}>{label}</th>)}<th>Aktionen</th></tr></thead><tbody>
@@ -265,19 +286,19 @@ function App(){
 
  function openCustomer(id:number){setCustomerId(id);setMobile(false);window.scrollTo({top:0});}
  function closeCustomer(){setCustomerId(null);window.scrollTo({top:0});}
- function addressOf(c:Row){return [c.street,c.stair?"Stiege "+c.stair:null,c.door?"Top "+c.door:null,[c.postalCode,c.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");}
+ function addressOf(c:Row){return customerAddress(c);}
  function customerSearchPanel(){return <section className="panel customer-search-panel">
    <div className="panel-title"><h3>Kunden suchen</h3><button className="text-button" onClick={()=>navigate("customers")}>Alle Kunden <ChevronRight size={15}/></button></div>
    <div className="searchbox customer-searchbox"><Search size={20}/><input aria-label="Kunden suchen" placeholder="Name, Adresse, Rechnungsnummer, Telefon …" value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" className="icon-btn" aria-label="Suche löschen" onClick={()=>setSearch("")}><X size={18}/></button>}</div>
    {search.trim()&&<div className="customer-search-results"><p className="subtle" role="status">{loading?"Kundendaten werden geladen …":matchingCustomers.length+" "+(matchingCustomers.length===1?"Kunde gefunden":"Kunden gefunden")}</p>
-   {matchingCustomers.map(r=><button type="button" className="customer-result" key={r.customer.id} onClick={()=>openCustomer(r.customer.id)}><span className="customer-avatar"><Users size={20}/></span><span className="customer-result-info"><strong>{customerName(r.customer.id)}</strong>{r.customer.companyName&&r.customer.name!==r.customer.companyName&&<small>{r.customer.name}</small>}<small>{addressOf(r.customer)||"Keine Adresse hinterlegt"}</small>{r.customer.phone&&<small>{r.customer.phone}</small>}<span className="customer-result-counts">{r.orders.length} {r.orders.length===1?"Auftrag":"Aufträge"} · {r.invoices.length} {r.invoices.length===1?"Rechnung":"Rechnungen"}</span></span><ChevronRight size={19}/></button>)}
+   {matchingCustomers.map(r=><button type="button" className="customer-result" key={r.customer.id} onClick={()=>openCustomer(r.customer.id)}><span className="customer-avatar"><Users size={20}/></span><span className="customer-result-info"><strong>{customerName(r.customer.id)}</strong>{r.customer.companyName&&r.customer.name!==r.customer.companyName&&<small>{r.customer.name}</small>}<small>Kundennummer: {customerNumber(r.customer)}</small><small>{addressOf(r.customer)||"Keine Adresse hinterlegt"}</small>{r.customer.phone&&<small>{r.customer.phone}</small>}<span className="customer-result-counts">{r.orders.length} {r.orders.length===1?"Auftrag":"Aufträge"} · {r.invoices.length} {r.invoices.length===1?"Rechnung":"Rechnungen"}</span></span><ChevronRight size={19}/></button>)}
    {!loading&&!matchingCustomers.length&&<p className="customer-empty">Keine passenden Kunden. Prüfe den Suchbegriff oder suche nach einem Teil der Adresse oder Rechnungsnummer.</p>}</div>}
  </section>;}
  function customerProfile(record:CustomerRecord){const c=record.customer;const sortRecent=(a:Row,b:Row)=>Number(b.id)-Number(a.id);const openBalance=record.invoices.filter(i=>i.status==="issued").reduce((sum,i)=>sum+Number(i.balanceCents||0),0);
  const relatedLabel=(a:Row)=>({customer:"Kunde",device:"Gasgerät",order:"Auftrag",invoice:"Rechnung"} as Record<string,string>)[a.relatedType]||a.relatedType;
  return <div className="customer-profile">
   <button className="text-button customer-back" onClick={closeCustomer}>← Zurück {active==="dashboard"?"zur Übersicht":"zur Kundenliste"}</button>
-  <div className="section-head"><div><p className="eyebrow">KERNGAS / KUNDENAKTE</p><h1>{customerName(c.id)}</h1><p className="subtle">Kundennummer #{c.id} · {c.kind==="business"?"Geschäftskunde":"Privatkunde"}</p></div><div className="actions"><button className="btn ghost" onClick={()=>openEdit("customers",c)}><Edit3 size={16}/> Bearbeiten</button><button className="btn primary" onClick={()=>{openNew("orders");setDraft(d=>({...d,customerId:c.id}));}}><Plus size={18}/> Neuer Auftrag</button></div></div>
+  <div className="section-head"><div><p className="eyebrow">KERNGAS / KUNDENAKTE</p><h1>{customerName(c.id)}</h1><p className="subtle">Kundennummer {customerNumber(c)} · {c.kind==="business"?"Geschäftskunde":"Privatkunde"}</p></div><div className="actions"><button className="btn ghost" onClick={()=>openEdit("customers",c)}><Edit3 size={16}/> Bearbeiten</button><button className="btn primary" onClick={()=>{openNew("orders");setDraft(d=>({...d,customerId:c.id}));}}><Plus size={18}/> Neuer Auftrag</button></div></div>
   <div className="metric-grid three customer-metrics"><Metric label="Serviceaufträge" value={String(record.orders.length)} icon={<Wrench/>}/><Metric label="Rechnungen" value={String(record.invoices.length)} icon={<Receipt/>}/><Metric label="Offene Forderungen" value={cash(openBalance)} icon={<Euro/>}/></div>
   <section className="panel"><div className="panel-title"><h3>Kontaktdaten</h3></div><div className="customer-info-grid">
    <div><small>Name / Ansprechpartner</small><strong>{c.name||"–"}</strong></div>{c.companyName&&<div><small>Firma</small><strong>{c.companyName}</strong></div>}
@@ -317,10 +338,11 @@ function App(){
  {modal==="invoice"?<form onSubmit={e=>void makeInvoice(e)}><div className="form-grid"><div className="field wide"><label className="field"><span>Auftragsnummer *</span><input aria-label="Auftragsnummer" required autoFocus autoComplete="off" placeholder="Auftragsnummer eingeben" value={draft.orderNumber||""} onChange={e=>{setDraft(d=>({...d,orderNumber:e.target.value}));setError("");}}/></label>{invoiceOrderQuery&&!invoiceOrder&&<div aria-live="polite">{invoiceExactOrders.length>1?<small>Die Auftragsnummer ist nicht eindeutig. Bitte den Auftrag in der Auftragsliste prüfen.</small>:invoiceOrderCandidates.length?<><small>Passende Serviceaufträge:</small>{invoiceOrderCandidates.slice(0,8).map(o=><div key={o.id}><button type="button" className="text-button" onClick={()=>{setDraft(d=>({...d,orderNumber:orderNumber(o)}));setError("");}}>{orderNumber(o)} · {customerName(o.customerId)} · {o.type}</button></div>)}</>:<small>Kein Auftrag mit dieser Nummer gefunden.</small>}</div>}</div><label className="field"><span>Kunde (automatisch)</span><input readOnly value={invoiceCustomer?customerName(invoiceCustomer.id):""} placeholder="Wird automatisch übernommen"/></label><label className="field"><span>Serviceauftragsnummer (automatisch)</span><input readOnly value={invoiceOrder?orderNumber(invoiceOrder):""} placeholder="Wird automatisch übernommen"/></label>{invoiceCustomer&&<div className="field wide"><span>Kundenadresse</span><strong>{addressOf(invoiceCustomer)||"–"}</strong></div>}{invoiceOrder&&!invoiceCustomer&&<p className="error">Der Kunde dieses Auftrags konnte nicht geladen werden. Bitte aktualisieren.</p>}{field({key:"notes",label:"Hinweis auf Rechnung",type:"textarea"})}</div><h3>Rechnungspositionen</h3>{invoiceLines.map((l,i)=><div className="invoice-line" key={i}><input aria-label="Leistung" required value={l.description} placeholder="Leistung" onChange={e=>setInvoiceLines(a=>a.map((v,j)=>j===i?{...v,description:e.target.value}:v))}/><input aria-label="Menge" type="number" min=".01" step=".01" required value={l.quantity} onChange={e=>setInvoiceLines(a=>a.map((v,j)=>j===i?{...v,quantity:Number(e.target.value)}:v))}/><input aria-label="Einzelpreis" type="number" min="0" step=".01" required value={l.unitPrice} onChange={e=>setInvoiceLines(a=>a.map((v,j)=>j===i?{...v,unitPrice:Number(e.target.value)}:v))}/><button className="icon-btn" type="button" title="Position entfernen" disabled={invoiceLines.length===1} onClick={()=>setInvoiceLines(a=>a.filter((_,j)=>j!==i))}><X size={17}/></button></div>)}<button className="text-button" type="button" onClick={()=>setInvoiceLines(a=>[...a,{description:"",quantity:1,unitPrice:0}])}><Plus size={16}/> Weitere Position</button><p className="invoice-sum">Netto: {cash(invoiceLines.reduce((s,l)=>s+Math.round(Math.round(Number(l.quantity)*100)*Math.round(Number(l.unitPrice)*100)/100),0))}</p><p className="subtle">Umsatzsteuer und finale Beträge werden beim Ausstellen gemäß den aktuellen Einstellungen berechnet.</p><label className="field"><span>Zahlungsstatus</span><select value={issueMethod} onChange={e=>setIssueMethod(e.target.value)}><option value="open">Offen – Rechnung zusenden</option><option value="cash">Bar bezahlt</option><option value="card">Karte bezahlt</option><option value="bank">Überweisung erhalten</option></select></label><button className="btn primary full" disabled={busy||!invoiceOrder||!invoiceCustomer} type="submit">Rechnung ausstellen und speichern</button></form>
  :modal==="payment"?<form onSubmit={e=>void payInvoice(e)}><p className="subtle">Rechnung {selectedInvoice?.number} · Offen: {cash(selectedInvoice?.balanceCents)}</p><div className="form-grid"><label className="field"><span>Erhaltener Betrag (€)</span><input type="number" min=".01" max={Number(selectedInvoice?.balanceCents||0)/100} step=".01" required value={draft.amountCents} onChange={e=>setDraft(x=>({...x,amountCents:e.target.value}))}/></label>{field({key:"paidOn",label:"Zahlungstag",type:"date",required:true})}{field({key:"method",label:"Zahlungsart",type:"select",options:[["bank","Überweisung"],["card","Karte"],["cash","Bar"]]})}{field({key:"reference",label:"Zahlungsreferenz"})}</div><div className="hint">Barzahlungen können unter die österreichische Registrierkassenpflicht fallen. Dieses Panel ist keine RKSV-Kasse.</div><button className="btn primary full" type="submit" disabled={busy}>Zahlung verbuchen</button></form>
  :modal==="upload"?<form onSubmit={e=>{e.preventDefault();void run(async()=>{if(!uploadFile)throw new Error("Datei auswählen");const form=new FormData();form.append("file",uploadFile);form.append("relatedType",uploadType);form.append("relatedId",uploadRelated);const r=await fetch("/api/attachments",{method:"POST",body:form});if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.message||"Upload fehlgeschlagen");}},"Dokument hochgeladen");}}><div className="form-grid"><label className="field"><span>Zuordnen zu</span><select value={uploadType} onChange={e=>{setUploadType(e.target.value);setUploadRelated("");}}>{[["customer","Kunde"],["device","Gerät"],["order","Auftrag"],["invoice","Rechnung"],["expense","Ausgabe"]].map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label className="field"><span>Datensatz</span><select required value={uploadRelated} onChange={e=>setUploadRelated(e.target.value)}><option value="">Bitte wählen</option>{(lists[({customer:"customers",device:"devices",order:"orders",invoice:"invoices",expense:"expenses"} as Record<string,string>)[uploadType]]||[]).map(a=><option key={a.id} value={a.id}>#{a.id} · {a.name||a.manufacturer||a.number||a.supplier||a.type||"Eintrag"}</option>)}</select></label><label className="field wide"><span>Bild / Typenschild / Beleg (max. 8 MB)</span><input type="file" required accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label></div><p className="subtle">Erfordert SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY und einen privaten Storage-Bucket namens kerngas-private.</p><button className="btn primary full" disabled={busy}>Hochladen</button></form>
- :<form onSubmit={e=>void saveEntity(modal,e)}><div className="form-grid">{configs[modal].fields.map(field)}</div><button className="btn primary full" type="submit" disabled={busy}>{busy?"Speichern …":"Speichern"}</button></form>}
+ :<form onSubmit={e=>void saveEntity(modal,e)}><div className="form-grid">{modal==="customers"&&<label className="field wide"><span>Kundennummer</span><input readOnly value={editingId?customerNumber(draft):""} placeholder="Wird beim Speichern automatisch vergeben"/></label>}{configs[modal].fields.map(field)}</div><button className="btn primary full" type="submit" disabled={busy}>{busy?"Speichern …":"Speichern"}</button></form>}
  </Modal>}
  </div>;
 }
 function Metric({label,value,icon,onClick}:{label:string;value:string;icon?:React.ReactNode;onClick?:()=>void}){const content=<><div className="metric-title">{label}{icon&&<span>{icon}</span>}</div><strong>{value}</strong></>;return onClick?<button type="button" className="metric" style={{textAlign:"left",cursor:"pointer",font:"inherit",color:"inherit"}} onClick={onClick}>{content}</button>:<div className="metric">{content}</div>}
 export default App;
+
 

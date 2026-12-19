@@ -1,3 +1,4 @@
+import {customerNumber,customerAddress} from "../shared/customer-number";
 import {logoBase64} from "../shared/kerngas-logo";
 import {PDFDocument,StandardFonts,rgb,type PDFFont,type PDFPage} from "pdf-lib";
 import type {Request,Response} from "express";
@@ -119,9 +120,9 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
   return out.length?out:[""];
  };
  txt(p,"ARBEITSBERICHT",32,y,bold,21);y-=33;
- const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
+ const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kundennummer",customer?customerNumber(customer):"-"],["Kunde",[customer?.companyName,customer?.name].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" / ")],["Adresse",customer?customerAddress(customer):"-"],["Telefon",customer?.phone],["E-Mail",customer?.email],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
  for(const [a,b] of entries){
-  if(y<190)page();txt(p,a+":",32,y,bold,10);txt(p,b,162,y,font,10);y-=22;
+  if(y<190)page();txt(p,a+":",32,y,bold,10);const valueLines=wrapReportLine(String(b||"-"),font,401);for(const line of valueLines){if(y<82)page();txt(p,line,162,y,font,10);y-=14;}y-=8;
  }
  const sections=[["Auftragsbeschreibung",order.description],["Befund",order.findings],["Durchgeführte Arbeiten",order.workDone],["Material / Bemerkungen",order.materialNotes]];
  for(const [a,b] of sections){
@@ -165,3 +166,4 @@ export function sendPdf(res:Response,bytes:Uint8Array,name:string){
  res.setHeader("Cache-Control","private, no-store");
  res.send(Buffer.from(bytes));
 }
+

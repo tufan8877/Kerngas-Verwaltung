@@ -1,3 +1,4 @@
+import {customerNumber} from "../../../shared/customer-number";
 export type CustomerRow = Record<string, any>;
 type Lists = Record<string, CustomerRow[]>;
 export type CustomerRecord = {
@@ -31,6 +32,7 @@ export function buildCustomerRecords(lists: Lists): CustomerRecord[] {
   for (const row of lists.attachments || []) owners.get(row.relatedType + ":" + row.relatedId)?.attachments.push(row);
   for (const r of records) {
     const values = [
+      customerNumber(r.customer),
       ...fields(r.customer, ["id","name","companyName","street","postalCode","city","stair","door","phone","email","notes"]),
       ...r.devices.flatMap(d => fields(d, ["manufacturer","model","serialNumber","location"])),
       ...r.orders.flatMap(o => [...fields(o, ["number","type","description","scheduledOn"]), "A-"+o.id]),
@@ -50,3 +52,4 @@ export function searchCustomerRecords(records: CustomerRecord[], query: string):
   const joined = compact(query);
   return records.filter(r => (joined.length >= 3 && r.compact.includes(joined)) || terms.every(t => r.searchable.includes(t) || r.compact.includes(t)));
 }
+
