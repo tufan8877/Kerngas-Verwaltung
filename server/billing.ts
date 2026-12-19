@@ -2,8 +2,11 @@ import type {Express,Request,Response,NextFunction} from "express";
 import {z} from "zod";
 import {eq,desc} from "drizzle-orm";
 import {db} from "./db";
-import {customers,orders,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,contracts,devices,auditEvents} from "../shared/schema";
+import {customers,orders,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,contracts,devices,auditEvents,attachments} from "../shared/schema";
 import {makeInvoicePdf,sendPdf} from "./pdf";
+import {PDFDocument} from "pdf-lib";
+import {buildAccounting,parsePeriod,type Period} from "./accounting-report";
+import {makeAccountingPdf,type ReportSection,type DocumentResult} from "./accounting-pdf";
 
 type H=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
 const wrap=(f:H)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(f(req,res,next)).catch(next);};
@@ -41,20 +44,21 @@ async function loadInvoices(){
  for(const p of allPayments)byInvoice.set(p.invoiceId,(byInvoice.get(p.invoiceId)||0)+p.amountCents);
  return list.map(i=>({...i,paidCents:byInvoice.get(i.id)||0,balanceCents:Math.max(0,i.grossCents-(byInvoice.get(i.id)||0))}));
 }
-async function accounting(year:number){
- const ps=await db.select().from(payments);const es=await db.select().from(expenses);const inv=await db.select().from(invoices);
- const invById=new Map(inv.map(i=>[i.id,i]));
- const entries=[
-  ...ps.filter(p=>p.paidOn.startsWith(String(year))).map(p=>({date:p.paidOn,type:"Einnahme",reference:invById.get(p.invoiceId)?.number||"Rechnung #"+p.invoiceId,
-   description:"Zahlung "+p.method,amountCents:p.amountCents,vatCents:invById.get(p.invoiceId)?.taxMode==="regular"?Math.round(p.amountCents/6):0,method:p.method})),
-  ...es.filter(e=>e.paidOn?.startsWith(String(year))).map(e=>({date:e.paidOn!,type:"Ausgabe",reference:"Beleg #"+e.id,
-   description:e.supplier+" – "+e.description,amountCents:-e.grossCents,vatCents:-e.vatCents,method:e.method}))
- ].sort((a,b)=>a.date.localeCompare(b.date));
- const incomeCents=entries.filter(e=>e.amountCents>0).reduce((s,e)=>s+e.amountCents,0);
- const expenseCents=-entries.filter(e=>e.amountCents<0).reduce((s,e)=>s+e.amountCents,0);
- return {year,entries,incomeCents,expenseCents,cashflowCents:incomeCents-expenseCents,
- // Nur Hilfswerte; keine rechtsverbindliche UVA oder Gewinnermittlung.
- vatEstimateCents:entries.reduce((s,e)=>s+e.vatCents,0)};
+async function accounting(period:Period){
+ const [ps,es,inv,docs]=await Promise.all([db.select().from(payments),db.select().from(expenses),db.select().from(invoices),db.select().from(attachments)]);
+ return {report:buildAccounting(period,inv,ps,es,docs),ps,inv,docs};
+}
+const requestedPeriod=(req:Request)=>parsePeriod(req.query.year,req.query.month,Number(today().slice(0,4)));
+const requestedReserve=(req:Request)=>{const n=Number(req.query.reserve);return req.query.reserve!==undefined&&Number.isFinite(n)&&n>=0&&n<=100?n:undefined;};
+async function fetchAccountingAttachment(path:string){
+ const base=String(process.env.SUPABASE_URL||"").replace(/\/$/,""),token=process.env.SUPABASE_SERVICE_ROLE_KEY;
+ if(!base||!token)throw new Error("Storage nicht eingerichtet");
+ if(!/^(invoice|expense)\/\d+\/[a-f0-9-]+\.(pdf|jpg|png|webp)$/.test(path))throw new Error("Ungültiger Belegpfad");
+ const r=await fetch(base+"/storage/v1/object/kerngas-private/"+path,{headers:{apikey:token,Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});
+ if(!r.ok)throw new Error("Beleg nicht verfügbar");
+ const bytes=new Uint8Array(await r.arrayBuffer());
+ if(bytes.length>8*1024*1024)throw new Error("Beleg zu groß");
+ return bytes;
 }
 export function registerBilling(app:Express){
  app.get("/api/settings",wrap(async(_req,res)=>{const [s]=await db.select().from(settings).where(eq(settings.id,1));res.json(s||{id:1,...defaults});}));
@@ -207,17 +211,58 @@ export function registerBilling(app:Express){
    issuedGrossCents:ivs.filter(i=>["issued","paid"].includes(i.status)&&i.issuedOn?.startsWith(month)).reduce((s,i)=>s+i.grossCents,0),invoiceCount:ivs.filter(i=>["issued","paid"].includes(i.status)).length,activeContracts:ct.filter(c=>c.status==="active").length,recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
  }));
  app.get("/api/accounting",wrap(async(req,res)=>{
-  const y=Number(req.query.year)||Number(today().slice(0,4));if(y<2000||y>2200)return res.status(400).json({message:"Ungueltiges Jahr"});
-  res.json(await accounting(y));
+  const period=requestedPeriod(req);if(!period)return res.status(400).json({message:"Ungültiger Zeitraum"});
+  res.json((await accounting(period)).report);
  }));
  app.get("/api/accounting.csv",wrap(async(req,res)=>{
-  const y=Number(req.query.year)||Number(today().slice(0,4));if(y<2000||y>2200)return res.status(400).json({message:"Ungueltiges Jahr"});
-  const a=await accounting(y);
-  const cell=(s:unknown)=>'"'+String(s??"").replace(/^([=+@-])/,"'$1").replace(/"/g,'""')+'"';
+  const period=requestedPeriod(req);if(!period)return res.status(400).json({message:"Ungültiger Zeitraum"});
+  const a=(await accounting(period)).report;
+  const cell=(s:unknown)=>'"'+String(s??"").replace(/^[\s]*([=+@-])/,"'$&").replace(/"/g,'""')+'"';
   const lines=["Datum;Art;Beleg;Beschreibung;Betrag EUR;USt-Schaetzung EUR;Zahlungsart",
-   ...a.entries.map(e=>[e.date,e.type,e.reference,e.description,euro(e.amountCents).replace(".",","),euro(e.vatCents).replace(".",","),e.method].map(cell).join(";"))];
-  res.setHeader("Content-Type","text/csv; charset=utf-8");res.setHeader("Content-Disposition",'attachment; filename="Kerngas-Buchhaltung-'+y+'.csv"');
+   ...a.entries.map(e=>[e.date,e.type,e.reference,e.description,e.method].map(cell).slice(0,4).concat([euro(e.amountCents).replace(".",","),euro(e.vatCents).replace(".",","),cell(e.method)]).join(";"))];
+  res.setHeader("Content-Type","text/csv; charset=utf-8");res.setHeader("Content-Disposition",'attachment; filename="Kerngas-Buchhaltung-'+period.key+'.csv"');
   res.send("\uFEFF"+lines.join("\r\n"));
+ }));
+ app.get("/api/accounting.pdf",wrap(async(req,res)=>{
+  const period=requestedPeriod(req);if(!period)return res.status(400).json({message:"Ungültiger Zeitraum"});
+  const section=String(req.query.section||"all");
+  if(!["all","journal","invoices","expenses"].includes(section))return res.status(400).json({message:"Ungültiger Bericht"});
+  const [{report},[company]]=await Promise.all([accounting(period),db.select().from(settings).where(eq(settings.id,1))]);
+  sendPdf(res,await makeAccountingPdf(report,company||defaults,section as ReportSection,[],requestedReserve(req)),"Kerngas-"+section+"-"+period.key+".pdf");
+ }));
+ app.get("/api/accounting/advisor.pdf",wrap(async(req,res)=>{
+  const period=requestedPeriod(req);if(!period)return res.status(400).json({message:"Ungültiger Zeitraum"});
+  const [{report,inv,ps,docs},[company]]=await Promise.all([accounting(period),db.select().from(settings).where(eq(settings.id,1))]);
+  if(report.invoiceRows.length>200||report.documents.length>100||report.documents.reduce((s,d)=>s+d.size,0)>24*1024*1024)
+   return res.status(413).json({message:"Export zu groß. Bitte einzelne Monate oder den Übersichtsbericht herunterladen."});
+  const result=await PDFDocument.create(),log:DocumentResult[]=[];
+  const append=async(bytes:Uint8Array)=>{const src=await PDFDocument.load(bytes);if(src.getPageCount()>200||result.getPageCount()+src.getPageCount()>500)throw new Error("Seitenlimit erreicht");const pages=await result.copyPages(src,src.getPageIndices());pages.forEach(p=>result.addPage(p));};
+  const [allCustomers,allOrders,allItems]=await Promise.all([db.select().from(customers),db.select().from(orders),db.select().from(invoiceItems)]);
+  const customerMap=new Map(allCustomers.map(c=>[c.id,c])),orderMap=new Map(allOrders.map(o=>[o.id,o])),invoiceMap=new Map(inv.map(i=>[i.id,i]));
+  for(const row of report.invoiceRows){
+   const i=invoiceMap.get(row.id)!;const o=i.orderId?orderMap.get(i.orderId):undefined;
+   try{await append(await makeInvoicePdf({...i,orderNumber:o?.number||undefined},allItems.filter(x=>x.invoiceId===i.id),customerMap.get(i.customerId),safeJson(i.companySnapshot),o?.scheduledOn,ps.filter(p=>p.invoiceId===i.id)));log.push({label:row.number,status:"Rechnungs-PDF angefügt"});}
+   catch{log.push({label:row.number,status:"Rechnungs-PDF konnte nicht angefügt werden; einzeln herunterladen."});}
+  }
+  for(const d of report.documents){
+   const original=docs.find(x=>x.id===d.id)!;const label="Beleg #"+d.id;
+   try{
+    const bytes=await fetchAccountingAttachment(original.storagePath);
+    await result.attach(bytes,label.replace(" ","-")+"-"+d.filename.replace(/[\/\\]/g,"_"),{mimeType:d.mimeType,description:label});
+    if(d.mimeType==="application/pdf"){await append(bytes);log.push({label,status:"PDF-Seiten und Originaldatei enthalten"});}
+    else if(d.mimeType==="image/jpeg"||d.mimeType==="image/png"){
+     if(result.getPageCount()>=500)throw new Error("Seitenlimit erreicht");
+     const img=d.mimeType==="image/jpeg"?await result.embedJpg(bytes):await result.embedPng(bytes);
+     const page=result.addPage([595,842]),size=img.scale(Math.min(531/img.width,778/img.height,1));page.drawImage(img,{x:(595-size.width)/2,y:(842-size.height)/2,width:size.width,height:size.height});
+     log.push({label,status:"Bildseite und Originaldatei enthalten"});
+    }else log.push({label,status:"Originaldatei eingebettet (Anlagen im PDF-Reader öffnen), keine Bildseite"});
+   }catch{log.push({label,status:"Nicht vollständig darstellbar oder abrufbar; Original im Dokumentenbereich prüfen."});}
+  }
+  for(const e of report.expenseRows)if(!report.documents.some(d=>d.relatedType==="expense"&&d.relatedId===e.id))log.push({label:"Ausgabe #"+e.id,status:"Kein Originalbeleg hochgeladen"});
+  const cover=await PDFDocument.load(await makeAccountingPdf(report,company||defaults,"all",log,requestedReserve(req)));
+  const pages=await result.copyPages(cover,cover.getPageIndices());pages.forEach((p,i)=>result.insertPage(i,p));
+  sendPdf(res,await result.save(),"Kerngas-Steuerberater-"+period.key+".pdf");
  }));
  app.get("/api/audit",wrap(async(_req,res)=>res.json((await db.select().from(auditEvents).orderBy(desc(auditEvents.id))).slice(0,100))));
 }
+

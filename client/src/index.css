@@ -170,3 +170,8 @@ td.negative{color:#c93445;font-weight:800}
 @media(max-width:500px){.customer-info-grid{grid-template-columns:1fr;gap:16px}.customer-profile .section-head>.actions{width:100%}.customer-profile .section-head>.actions .btn{width:auto;flex:1}.customer-profile .customer-history{flex-wrap:wrap;gap:9px}.customer-history>div:first-child{flex-basis:100%}.customer-history .actions{max-width:100%;justify-content:flex-start}.customer-searchbox input{font-size:13px}}
 
 .customer-name-button{flex-direction:column;align-items:flex-start;text-align:left;gap:3px}
+
+.accounting-filter .field{margin:0;min-width:110px}
+.accounting-export .actions{gap:10px;margin-top:12px}
+.accounting-export .btn:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:500px){.accounting-filter{width:100%}.accounting-filter .field{flex:1}.accounting-export .actions>.btn{width:100%;justify-content:center}}
