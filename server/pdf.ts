@@ -95,10 +95,28 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
 export async function makeOrderPdf(order:any,customer:any,device:any){
  const {pdf,p:initial,font,bold,drawLogo}=await base();
  let p=initial,y=770;
+ const reportNumber=String(order.reportNumber||"A-"+order.id);
  const page=()=>{
   p=pdf.addPage([595,842]);
   drawLogo(p);
-  y=770;
+  txt(p,"ARBEITSBERICHT - "+reportNumber,32,770,bold,12);
+  y=744;
+ };
+ // Wrap individual input lines by their actual width, never flatten whole paragraphs.
+ const wrapReportLine=(value:string,f:PDFFont,maxWidth:number)=>{
+  const safe=Array.from(value.replace(/\t/g," ").replace(/[\u2013\u2014]/g,"-")).map(ch=>{try{f.encodeText(ch);return ch;}catch{return "?";}}).join("");
+  const out:string[]=[];let current="";
+  for(const word of safe.trim().split(/\s+/)){
+   const next=current?current+" "+word:word;
+   if(f.widthOfTextAtSize(next,10)<=maxWidth){current=next;continue;}
+   if(current){out.push(current);current="";}
+   for(const ch of word){
+    if(current&&f.widthOfTextAtSize(current+ch,10)>maxWidth){out.push(current);current="";}
+    current+=ch;
+   }
+  }
+  if(current)out.push(current);
+  return out.length?out:[""];
  };
  txt(p,"ARBEITSBERICHT",32,y,bold,21);y-=33;
  const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kunde",customer?.name],["Adresse",[customer?.street,customer?.postalCode,customer?.city].filter(Boolean).join(" ")],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
@@ -107,15 +125,28 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
  }
  const sections=[["Auftragsbeschreibung",order.description],["Befund",order.findings],["Durchgeführte Arbeiten",order.workDone],["Material / Bemerkungen",order.materialNotes]];
  for(const [a,b] of sections){
-  if(y<215)page();
+  if(y<116)page();
   txt(p,a,32,y,bold,11);y-=19;
-  for(const l of lines(String(b||"-"),100)){
-   if(y<170)page();
-   txt(p,l,32,y,font,10);y-=15;
+  const paragraphs=String(b||"-").replace(/\r\n?/g,"\n").trim().split("\n");
+  for(let i=0;i<paragraphs.length;i++){
+   const line=paragraphs[i].trim();
+   if(!line){if(y>82)y-=6;continue;}
+   const bullet=line.match(/^(?:[-*\u2022\u2713\u2714]|\d+[.)])\s+(.+)$/);
+   const marker=bullet?(line.match(/^\d+[.)]/)?.[0]||"-"):"";
+   const body=bullet?bullet[1]:line.replace(/^\*\*(.+)\*\*$/,"$1");
+   const heading=!bullet&&(line.startsWith("**")&&line.endsWith("**")||body.endsWith(":")&&body.length<=100);
+   const f=heading?bold:font,x=bullet?49:32;
+   const wrapped=wrapReportLine(body,f,560-x);
+   if(heading&&y<105)page();
+   for(let j=0;j<wrapped.length;j++){
+    if(y<72)page();
+    if(bullet&&j===0)txt(p,marker,32,y,font,10);
+    txt(p,wrapped[j],x,y,f,10);y-=14;
+   }
   }
   y-=13;
  }
- if(y<310)page();
+ if(y<200)page();
  txt(p,"Kunde",32,y-138,bold,9);txt(p,"Techniker",304,y-138,bold,9);
  const signatures=[[order.customerSignature,32],[order.technicianSignature,304]] as const;
  for(const [data,x] of signatures){
