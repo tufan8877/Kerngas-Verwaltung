@@ -1,17 +1,9 @@
-// The customer number is derived from immutable, already persisted fields.
-// Format mirrors service orders: YYYYDDMM + unique, zero-padded customer ID.
-const dateParts = new Intl.DateTimeFormat("en-GB", {
- timeZone:"Europe/Vienna",year:"numeric",month:"2-digit",day:"2-digit"
-});
+// Permanent customer number, independent of service and invoice numbering.
+// Derived from the existing unique customer ID; no data migration required.
 export function customerNumber(customer:Record<string,unknown>):string {
  const id=Number(customer.id);
  if(!Number.isSafeInteger(id)||id<1)return "";
- const suffix=String(id).padStart(5,"0");
- const raw=customer.createdAt;
- const date=raw instanceof Date?raw:typeof raw==="string"?new Date(raw):null;
- if(!date||!Number.isFinite(date.getTime()))return "K-"+suffix;
- const parts=Object.fromEntries(dateParts.formatToParts(date).map(p=>[p.type,p.value]));
- return parts.year+parts.day+parts.month+suffix;
+ return "K-"+String(id).padStart(5,"0");
 }
 export function findCustomerByNumber<T extends Record<string,unknown>>(customers:T[],query:string):T|undefined {
  const number=query.trim().toUpperCase().replace(/\s/g,"");
