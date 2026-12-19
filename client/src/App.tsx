@@ -55,6 +55,73 @@ const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];end
  {key:"taxMode",label:"Steuerliche Behandlung",type:"select",options:[["unset","Noch nicht festgelegt"],["regular","Regelbesteuerung: 20 % USt."],["small_business","Kleinunternehmerregelung: ohne USt."]]},
  {key:"invoicePrefix",label:"Rechnungspräfix",help:"Optional, Standard: KG"},{key:"footer",label:"Rechnungsfußtext",type:"textarea"}]}
 };
+const inspectionGroups=[
+ {title:"Sicherheits- und Dichtheitskontrolle:",items:[
+  ["sv","Sicherheitsventil (SV)",false],["flue","Abgasrohr",false],["ag","Ausdehnungsgefäß (AG)",false],
+  ["gas","Gasanschluss",true],["heating","Heizungsseitige Anschlüsse",true],["water","Wasserseitige Anschlüsse",true]
+ ]},
+ {title:"Funktionsüberprüfung:",items:[
+  ["ignition","Zündeinrichtung",false],["flame","Flammenüberwachung",false],["pump","Heizungsumwälzpumpe",false],
+  ["burner","Brennerfunktion",false],["temperature","Temperaturregelung",false],["thermostat","Raumthermostat",false],
+  ["pressure","Heizungsanlagendruck",false],["hotwater","Warmwasserbereitung",false],["operation","Heizbetrieb",false]
+ ]}
+] as const;
+type Inspection={device:string;results:Record<string,string>;notes:string;assessment:string};
+const inspectionItems=inspectionGroups.flatMap(g=>[...g.items]);
+const blankInspection=():Inspection=>({device:"",results:{},notes:"",assessment:""});
+const resultOptions=(tight:boolean)=>["nicht erfasst",...(tight?["dicht","undicht"]:["in Ordnung","defekt"]), "nicht geprüft","nicht zutreffend"];
+const resultFor=(report:Inspection,key:string)=>report.results[key]||"nicht erfasst";
+function inspectionAssessment(report:Inspection){
+ const faults=inspectionItems.filter(([key])=>["defekt","undicht"].includes(resultFor(report,key))).map(([,label])=>label);
+ const unchecked=inspectionItems.filter(([key])=>["nicht geprüft","nicht erfasst"].includes(resultFor(report,key))).length;
+ const good=inspectionItems.filter(([key])=>["in Ordnung","dicht"].includes(resultFor(report,key))).length;
+ const main=faults.length?"Bei der Überprüfung wurden Beanstandungen festgestellt: "+faults.join(", ")+".":good?"Bei den als geprüft dokumentierten Punkten wurden keine Beanstandungen festgestellt.":"Es liegen keine als geprüft dokumentierten Prüfergebnisse vor.";
+ return main+(unchecked?" "+(unchecked===1?"Ein Prüfpunkt wurde nicht geprüft oder ist noch nicht erfasst.":unchecked+" Prüfpunkte wurden nicht geprüft oder sind noch nicht erfasst.")+" Eine vollständige Beurteilung ist daher nicht möglich.":"");
+}
+function hasInspection(report:Inspection){return !!(report.device.trim()||report.notes.trim()||report.assessment.trim()||inspectionItems.some(([key])=>resultFor(report,key)!=="nicht erfasst"));}
+function formatInspection(report:Inspection){
+ if(!hasInspection(report))return "";
+ return ["Technische Überprüfung – Gerät: "+(report.device.trim()||"nicht angegeben"),
+ ...inspectionGroups.map(g=>g.title+"\n"+g.items.map(([key,label])=>"- "+label+" – "+resultFor(report,key)).join("\n")),
+ ...(report.notes.trim()?["Weitere Arbeiten / Hinweise:\n"+report.notes.trim()]:[]),
+ "Abschließende Beurteilung:\n"+inspectionAssessment(report),
+ ...(report.assessment.trim()?["Ergänzende Beurteilung / Maßnahmen:\n"+report.assessment.trim()]:[])].join("\n\n");
+}
+function parseInspection(text:string):Inspection|null{
+ const prefix="Technische Überprüfung – Gerät: ";
+ if(!text.startsWith(prefix))return null;
+ const lines=text.split("\n"),report=blankInspection();
+ report.device=lines[0].slice(prefix.length);
+ for(const [key,label,tight] of inspectionItems){
+  const start="- "+label+" – ",line=lines.find(l=>l.startsWith(start));
+  if(!line)return null;
+  const value=line.slice(start.length);
+  if(!resultOptions(tight).includes(value))return null;
+  report.results[key]=value;
+ }
+ const n=text.indexOf("\n\nWeitere Arbeiten / Hinweise:\n"),a=text.indexOf("\n\nAbschließende Beurteilung:\n");
+ const extra=text.indexOf("\n\nErgänzende Beurteilung / Maßnahmen:\n",a);
+ if(n!==-1&&a>n)report.notes=text.slice(n+"\n\nWeitere Arbeiten / Hinweise:\n".length,a);
+ if(extra!==-1)report.assessment=text.slice(extra+"\n\nErgänzende Beurteilung / Maßnahmen:\n".length);
+ return formatInspection(report)===text?report:null;
+}
+function InspectionEditor({report,onChange}:{report:Inspection;onChange:(r:Inspection)=>void}){
+ const count=inspectionItems.filter(([key])=>resultFor(report,key)!=="nicht erfasst").length;
+ return <div className="field wide" style={{gap:14}}>
+  <div><h3 style={{margin:"0 0 5px"}}>Durchgeführte Arbeiten – Prüfliste</h3><small>{count} von {inspectionItems.length} Prüfpunkten erfasst. Nur tatsächlich geprüfte Ergebnisse auswählen.</small></div>
+  <label className="field"><span>Gerätebezeichnung</span><input maxLength={180} placeholder="Hersteller / Modell eingeben" value={report.device} onChange={e=>onChange({...report,device:e.target.value})}/></label>
+  {inspectionGroups.map(group=><div key={group.title} style={{border:"1px solid #dfe6ed",borderRadius:12,padding:14,display:"grid",gap:12}}>
+   <h4 style={{margin:0}}>{group.title.slice(0,-1)}</h4>
+   {group.items.map(([key,label,tight])=><label key={key} className="field" style={{display:"grid",gridTemplateColumns:"minmax(0,1.35fr) minmax(0,1fr)",alignItems:"center",gap:10}}>
+    <span style={{fontSize:13}}>{label}</span><select style={{color:["defekt","undicht"].includes(resultFor(report,key))?"#b5202b":undefined}} value={resultFor(report,key)} onChange={e=>onChange({...report,results:{...report.results,[key]:e.target.value}})}>
+     {resultOptions(tight).map(v=><option key={v} value={v}>{v[0].toUpperCase()+v.slice(1)}</option>)}
+    </select></label>)}
+  </div>)}
+  <label className="field"><span>Weitere Arbeiten / Hinweise</span><textarea rows={3} maxLength={1500} value={report.notes} onChange={e=>onChange({...report,notes:e.target.value})}/></label>
+  <div className="field"><span>Abschließende Beurteilung (automatisch)</span><div aria-live="polite" style={{background:"#f3f6f9",borderRadius:10,padding:12,fontSize:14,lineHeight:1.55}}>{inspectionAssessment(report)}</div></div>
+  <label className="field"><span>Ergänzende Beurteilung / Maßnahmen (optional)</span><textarea rows={3} maxLength={1500} value={report.assessment} onChange={e=>onChange({...report,assessment:e.target.value})}/></label>
+ </div>;
+}
 function Signature({value,onChange}:{value?:string|null;onChange:(v:string|null)=>void}){
  const ref=useRef<HTMLCanvasElement>(null),active=useRef<number|null>(null),last=useRef<[number,number]>([0,0]),emitted=useRef<string|null>(null);
  useEffect(()=>{const c=ref.current!;if(active.current!==null||value===emitted.current)return;const ctx=c.getContext("2d")!;ctx.clearRect(0,0,c.width,c.height);let cancelled=false;if(value){const img=new Image();img.onload=()=>{if(!cancelled&&active.current===null)ctx.drawImage(img,0,0,c.width,c.height);};img.src=value;}return()=>{cancelled=true;};},[value]);
@@ -102,8 +169,8 @@ function App(){
  function openNew(kind:Kind){setEditingId(null);const defaults:Row={kind:"private",city:"Wien",status:kind==="orders"?"open":"active",type:"Wartung",
   intervalMonths:12,feeGrossCents:0,category:"Material",method:"bank",issuedOn:dateToday(),startOn:dateToday(),
   nextDueOn:dateToday(),laborMinutes:0,invoicePrefix:"KG",taxMode:"unset"};
-  setDraft(Object.fromEntries(configs[kind].fields.map(f=>[f.key,defaults[f.key]??(f.type==="money"?0:"")])));setModal(kind);setError("");}
- function openEdit(kind:Kind,row:Row){setEditingId(row.id||null);setDraft({...row,...Object.fromEntries(configs[kind].fields.filter(f=>f.type==="money").map(f=>[f.key,Number(row[f.key]||0)/100]))});setModal(kind);setError("");}
+  setDraft({...Object.fromEntries(configs[kind].fields.map(f=>[f.key,defaults[f.key]??(f.type==="money"?0:"")])),...(kind==="orders"?{_inspection:blankInspection()}: {})});setModal(kind);setError("");}
+ function openEdit(kind:Kind,row:Row){setEditingId(row.id||null);setDraft({...row,...Object.fromEntries(configs[kind].fields.filter(f=>f.type==="money").map(f=>[f.key,Number(row[f.key]||0)/100])),...(kind==="orders"?{_inspection:parseInspection(String(row.workDone||""))||(!row.workDone&&!row.customerSignature&&!row.technicianSignature?blankInspection():null)}:{})});setModal(kind);setError("");}
  async function saveEntity(kind:Kind,e:React.FormEvent){e.preventDefault();const p:Row={};for(const f of configs[kind].fields){
   let v=draft[f.key];if(f.type==="money")v=Math.round(Number(v||0)*100);
   if(["customer","device","number"].includes(f.type||""))v=v===""||v===null?null:Number(v);
@@ -111,10 +178,26 @@ function App(){
   if(f.type==="signature")v=v||null;
   p[f.key]=v===undefined?null:v;
  }
+ if(kind==="orders"&&draft._inspection){
+  const report:Inspection=draft._inspection;
+  if((hasInspection(report)||draft.status==="done")&&!report.device.trim()){setError("Bitte die Gerätebezeichnung in der Prüfliste eingeben.");return;}
+  p.workDone=formatInspection(report);
+  if(p.workDone.length>5000){setError("Der Arbeitsbericht ist zu lang. Bitte die zusätzlichen Hinweise kürzen.");return;}
+ }
+ if(kind==="orders"&&editingId){
+  const original=lookup(orders,editingId);
+  if(original&&String(original.workDone||"")!==String(p.workDone||"")&&["customerSignature","technicianSignature"].some(key=>original[key]&&original[key]===p[key])){
+   setError("Der Arbeitsbericht wurde geändert. Bitte die vorhandenen Unterschriften löschen und für die geänderte Fassung neu erfassen.");return;
+  }
+ }
  if(kind==="settings"){setBusy(true);setError("");setNotice("");try{for(const f of configs.settings.fields)p[f.key]=String(draft[f.key]??"");p.invoicePrefix=String(p.invoicePrefix||"KG").trim().toUpperCase()||"KG";p.taxMode=p.taxMode||"unset";const saved=await api("/settings",{method:"PUT",body:JSON.stringify(p)});setDraft(saved);setNotice("Firmeneinstellungen gespeichert");}catch(e:any){setError(e.message);}finally{setBusy(false);}return;}
  const path=configs[kind].endpoint+(editingId?"/"+editingId:"");
  await run(()=>api(path,{method:editingId?"PUT":"POST",body:JSON.stringify(p)}));}
  function field(f:F){const v=draft[f.key]??"",change=(val:any)=>setDraft(x=>({...x,[f.key]:val}));let control:React.ReactNode;
+  if(modal==="orders"&&f.key==="workDone"){
+   if(draft._inspection)return <div key={f.key} className="field wide"><InspectionEditor report={draft._inspection} onChange={r=>setDraft(d=>({...d,_inspection:r}))}/><button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,workDone:formatInspection(d._inspection),_inspection:null}))}>Als Freitext bearbeiten</button></div>;
+   return <div key={f.key} className="field wide"><label className="field"><span>{f.label}</span><textarea rows={8} value={v} onChange={e=>change(e.target.value)}/></label>{(!String(v).trim()||parseInspection(String(v)))&&<button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,_inspection:parseInspection(String(d.workDone||""))||blankInspection()}))}>Feste Prüfliste verwenden</button>}</div>;
+  }
   if(f.type==="signature")control=<Signature value={v} onChange={change}/>;
   else if(f.type==="textarea")control=<textarea rows={3} value={v} onChange={e=>change(e.target.value)}/>;
   else if(["select","customer","device"].includes(f.type||"")){
@@ -240,3 +323,4 @@ function App(){
 }
 function Metric({label,value,icon,onClick}:{label:string;value:string;icon?:React.ReactNode;onClick?:()=>void}){const content=<><div className="metric-title">{label}{icon&&<span>{icon}</span>}</div><strong>{value}</strong></>;return onClick?<button type="button" className="metric" style={{textAlign:"left",cursor:"pointer",font:"inherit",color:"inherit"}} onClick={onClick}>{content}</button>:<div className="metric">{content}</div>}
 export default App;
+
