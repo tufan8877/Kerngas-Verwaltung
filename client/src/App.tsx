@@ -56,7 +56,9 @@ const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];end
  {key:"taxMode",label:"Steuerliche Behandlung",type:"select",options:[["unset","Noch nicht festgelegt"],["regular","Regelbesteuerung: 20 % USt."],["small_business","Kleinunternehmerregelung: ohne USt."]]},
  {key:"invoicePrefix",label:"Rechnungspräfix",help:"Optional, Standard: KG"},{key:"footer",label:"Rechnungsfußtext",type:"textarea"}]}
 };
-const inspectionGroups=[
+type InspectionItem=readonly [string,string,boolean|"co"|"visual"];
+type InspectionGroup={title:string;items:readonly InspectionItem[]};
+const legacyInspectionGroups:readonly InspectionGroup[]=[
  {title:"Sicherheits- und Dichtheitskontrolle:",items:[
   ["sv","Sicherheitsventil (SV)",false],["flue","Abgasrohr",false],["ag","Ausdehnungsgefäß (AG)",false],
   ["gas","Gasanschluss",true],["heating","Heizungsseitige Anschlüsse",true],["water","Wasserseitige Anschlüsse",true]
@@ -67,33 +69,41 @@ const inspectionGroups=[
   ["pressure","Heizungsanlagendruck",false],["hotwater","Warmwasserbereitung",false],["operation","Heizbetrieb",false]
  ]}
 ] as const;
-type Inspection={device:string;results:Record<string,string>;notes:string;assessment:string};
+const inspectionGroups:readonly InspectionGroup[]=[
+ {title:legacyInspectionGroups[0].title,items:[...legacyInspectionGroups[0].items,["flueMonitor","Abgaswächter (Funktionsprüfung)",false],["coAlarm","Kohlenmonoxidmelder (CO-Melder)","co"]]},
+ {title:legacyInspectionGroups[1].title,items:[...legacyInspectionGroups[1].items,["ntc","NTC-Fühler",false],["wiring","Elektrische Leitungen / Kabelbaum (Sichtprüfung)","visual"]]}
+];
+type Inspection={device:string;results:Record<string,string>;notes:string;assessment:string;legacy?:boolean};
+const groupsFor=(report:Inspection)=>report.legacy?legacyInspectionGroups:inspectionGroups;
+const itemsFor=(report:Inspection)=>groupsFor(report).flatMap(g=>[...g.items]);
 const inspectionItems=inspectionGroups.flatMap(g=>[...g.items]);
-const blankInspection=():Inspection=>({device:"",results:{},notes:"",assessment:""});
-const resultOptions=(tight:boolean)=>["nicht erfasst",...(tight?["dicht","undicht"]:["in Ordnung","defekt"]), "nicht geprüft","nicht zutreffend"];
+const blankInspection=(legacy=false):Inspection=>({device:"",results:{},notes:"",assessment:"",legacy});
+const resultOptions=(kind:InspectionItem[2])=>kind==="co"?["nicht erfasst","vorhanden","nicht vorhanden – dem Kunden empfohlen","nicht vorhanden – Empfehlung ausstehend"]:["nicht erfasst",...(kind==="visual"?["optisch in Ordnung","optisch auffällig"]:kind?["dicht","undicht"]:["in Ordnung","defekt"]), "nicht geprüft","nicht zutreffend"];
 const resultFor=(report:Inspection,key:string)=>report.results[key]||"nicht erfasst";
 function inspectionAssessment(report:Inspection){
- const faults=inspectionItems.filter(([key])=>["defekt","undicht"].includes(resultFor(report,key))).map(([,label])=>label);
- const unchecked=inspectionItems.filter(([key])=>["nicht geprüft","nicht erfasst"].includes(resultFor(report,key))).length;
- const good=inspectionItems.filter(([key])=>["in Ordnung","dicht"].includes(resultFor(report,key))).length;
+ const faults=itemsFor(report).filter(([key])=>["defekt","undicht","optisch auffällig"].includes(resultFor(report,key))).map(([,label])=>label);
+ const unchecked=itemsFor(report).filter(([key])=>["nicht geprüft","nicht erfasst"].includes(resultFor(report,key))).length;
+ const good=itemsFor(report).filter(([key])=>["in Ordnung","dicht","optisch in Ordnung"].includes(resultFor(report,key))).length;
  const main=faults.length?"Bei der Überprüfung wurden Beanstandungen festgestellt: "+faults.join(", ")+".":good?"Bei den als geprüft dokumentierten Punkten wurden keine Beanstandungen festgestellt.":"Es liegen keine als geprüft dokumentierten Prüfergebnisse vor.";
- return main+(unchecked?" "+(unchecked===1?"Ein Prüfpunkt wurde nicht geprüft oder ist noch nicht erfasst.":unchecked+" Prüfpunkte wurden nicht geprüft oder sind noch nicht erfasst.")+" Eine vollständige Beurteilung ist daher nicht möglich.":"");
+ const co=resultFor(report,"coAlarm");
+ const coNote=report.legacy?"":co==="vorhanden"?" CO-Melder vorhanden; eine Funktionsprüfung des Melders ist damit nicht dokumentiert.":co==="nicht vorhanden – dem Kunden empfohlen"?" Kein CO-Melder vorhanden. Die Anschaffung wurde dem Kunden empfohlen.":co==="nicht vorhanden – Empfehlung ausstehend"?" Kein CO-Melder vorhanden. Die Empfehlung an den Kunden steht noch aus.":"";
+ return main+(unchecked?" "+(unchecked===1?"Ein Prüfpunkt wurde nicht geprüft oder ist noch nicht erfasst.":unchecked+" Prüfpunkte wurden nicht geprüft oder sind noch nicht erfasst.")+" Eine vollständige Beurteilung ist daher nicht möglich.":"")+coNote;
 }
-function hasInspection(report:Inspection){return !!(report.device.trim()||report.notes.trim()||report.assessment.trim()||inspectionItems.some(([key])=>resultFor(report,key)!=="nicht erfasst"));}
+function hasInspection(report:Inspection){return !!(report.device.trim()||report.notes.trim()||report.assessment.trim()||itemsFor(report).some(([key])=>resultFor(report,key)!=="nicht erfasst"));}
 function formatInspection(report:Inspection){
  if(!hasInspection(report))return "";
  return ["Technische Überprüfung – Gerät: "+(report.device.trim()||"nicht angegeben"),
- ...inspectionGroups.map(g=>g.title+"\n"+g.items.map(([key,label])=>"- "+label+" – "+resultFor(report,key)).join("\n")),
+ ...groupsFor(report).map(g=>g.title+"\n"+g.items.map(([key,label])=>"- "+label+" – "+resultFor(report,key)).join("\n")),
  ...(report.notes.trim()?["Weitere Arbeiten / Hinweise:\n"+report.notes.trim()]:[]),
  "Abschließende Beurteilung:\n"+inspectionAssessment(report),
  ...(report.assessment.trim()?["Ergänzende Beurteilung / Maßnahmen:\n"+report.assessment.trim()]:[])].join("\n\n");
 }
-function parseInspection(text:string):Inspection|null{
+function parseInspectionVersion(text:string,legacy:boolean):Inspection|null{
  const prefix="Technische Überprüfung – Gerät: ";
  if(!text.startsWith(prefix))return null;
- const lines=text.split("\n"),report=blankInspection();
+ const lines=text.split("\n"),report=blankInspection(legacy);
  report.device=lines[0].slice(prefix.length);
- for(const [key,label,tight] of inspectionItems){
+ for(const [key,label,tight] of itemsFor(report)){
   const start="- "+label+" – ",line=lines.find(l=>l.startsWith(start));
   if(!line)return null;
   const value=line.slice(start.length);
@@ -106,15 +116,16 @@ function parseInspection(text:string):Inspection|null{
  if(extra!==-1)report.assessment=text.slice(extra+"\n\nErgänzende Beurteilung / Maßnahmen:\n".length);
  return formatInspection(report)===text?report:null;
 }
+function parseInspection(text:string):Inspection|null{return parseInspectionVersion(text,false)||parseInspectionVersion(text,true);}
 function InspectionEditor({report,onChange}:{report:Inspection;onChange:(r:Inspection)=>void}){
- const count=inspectionItems.filter(([key])=>resultFor(report,key)!=="nicht erfasst").length;
+ const count=itemsFor(report).filter(([key])=>resultFor(report,key)!=="nicht erfasst").length;
  return <div className="field wide" style={{gap:14}}>
-  <div><h3 style={{margin:"0 0 5px"}}>Durchgeführte Arbeiten – Prüfliste</h3><small>{count} von {inspectionItems.length} Prüfpunkten erfasst. Nur tatsächlich geprüfte Ergebnisse auswählen.</small></div>
+  <div><h3 style={{margin:"0 0 5px"}}>Durchgeführte Arbeiten – Prüfliste</h3><small>{count} von {itemsFor(report).length} Prüfpunkten erfasst. Nur tatsächlich durchgeführte Kontrollen dokumentieren.</small>{report.legacy&&<div><button type="button" className="text-button" onClick={()=>onChange({...report,legacy:false})}>Prüfliste um neue Prüfpunkte erweitern</button></div>}</div>
   <label className="field"><span>Gerätebezeichnung</span><input maxLength={180} placeholder="Hersteller / Modell eingeben" value={report.device} onChange={e=>onChange({...report,device:e.target.value})}/></label>
-  {inspectionGroups.map(group=><div key={group.title} style={{border:"1px solid #dfe6ed",borderRadius:12,padding:14,display:"grid",gap:12}}>
+  {groupsFor(report).map(group=><div key={group.title} style={{border:"1px solid #dfe6ed",borderRadius:12,padding:14,display:"grid",gap:12}}>
    <h4 style={{margin:0}}>{group.title.slice(0,-1)}</h4>
    {group.items.map(([key,label,tight])=><label key={key} className="field" style={{display:"grid",gridTemplateColumns:"minmax(0,1.35fr) minmax(0,1fr)",alignItems:"center",gap:10}}>
-    <span style={{fontSize:13}}>{label}</span><select style={{color:["defekt","undicht"].includes(resultFor(report,key))?"#b5202b":undefined}} value={resultFor(report,key)} onChange={e=>onChange({...report,results:{...report.results,[key]:e.target.value}})}>
+    <div><span style={{fontSize:13}}>{label}</span>{key==="coAlarm"&&<div><small>„Empfohlen“ nur wählen, wenn die Empfehlung tatsächlich ausgesprochen wurde.</small></div>}</div><select style={{color:["defekt","undicht","optisch auffällig"].includes(resultFor(report,key))?"#b5202b":undefined}} value={resultFor(report,key)} onChange={e=>onChange({...report,results:{...report.results,[key]:e.target.value}})}>
      {resultOptions(tight).map(v=><option key={v} value={v}>{v[0].toUpperCase()+v.slice(1)}</option>)}
     </select></label>)}
   </div>)}
@@ -363,6 +374,7 @@ function App(){
 }
 function Metric({label,value,icon,onClick}:{label:string;value:string;icon?:React.ReactNode;onClick?:()=>void}){const content=<><div className="metric-title">{label}{icon&&<span>{icon}</span>}</div><strong>{value}</strong></>;return onClick?<button type="button" className="metric" style={{textAlign:"left",cursor:"pointer",font:"inherit",color:"inherit"}} onClick={onClick}>{content}</button>:<div className="metric">{content}</div>}
 export default App;
+
 
 
 
