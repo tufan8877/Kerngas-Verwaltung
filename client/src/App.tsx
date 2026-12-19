@@ -163,7 +163,14 @@ function App(){
  const invoiceCustomer=invoiceOrder?lookup(customers,invoiceOrder.customerId):invoiceNumberCustomer;
  const invoiceExisting=invoiceOrder?invoices.filter(i=>i.orderId===invoiceOrder.id&&i.status!=="void"):[];
  const customerName=(id:any)=>{const c=lookup(customers,id);return c?.companyName||c?.name||("#"+id);};
- const deviceName=(id:any)=>{const d=lookup(devices,id);return d?d.manufacturer+" "+d.model:"–";};
+ const deviceLabel=(id:any)=>{const d=lookup(devices,id);return d?[d.manufacturer,d.model].map(v=>String(v||"").trim()).filter(Boolean).join(" "):"";};
+ const deviceName=(id:any)=>deviceLabel(id)||"–";
+ function inspectionForOrder(row:Row,force=false):Inspection|null{
+  const report=parseInspection(String(row.workDone||""))||((force||(!row.workDone&&!row.customerSignature&&!row.technicianSignature))?blankInspection():null);
+  if(!report)return null;
+  if((!report.device.trim()||report.device==="nicht angegeben")&&(!row.customerSignature&&!row.technicianSignature||force))return {...report,device:deviceLabel(row.deviceId)||report.device};
+  return report;
+ }
  async function refresh(){setLoading(true);try{
   const keys=["customers","devices","orders","contracts","invoices","expenses","attachments","payments"];
   const results=await Promise.allSettled([...keys.map(k=>api("/"+k)),api("/dashboard"),api("/accounting?year="+year)]);setLists(old=>({...old,...Object.fromEntries(keys.flatMap((k,i)=>{const r=results[i];return r.status==="fulfilled"?[[k,r.value]]:[];}))}));const d=results[keys.length],a=results[keys.length+1];if(d.status==="fulfilled")setStats(d.value);else setStats({});if(a.status==="fulfilled")setAccounting(a.value);const failed=results.flatMap((r,i)=>r.status==="rejected"?[(keys[i]|| (i===keys.length?"Dashboard":"Buchhaltung"))+": "+r.reason.message]:[]);setError(failed.join(" | "));
@@ -175,7 +182,7 @@ function App(){
   intervalMonths:12,feeGrossCents:0,category:"Material",method:"bank",issuedOn:dateToday(),startOn:dateToday(),
   nextDueOn:dateToday(),laborMinutes:0,invoicePrefix:"KG",taxMode:"unset"};
   setDraft({...Object.fromEntries(configs[kind].fields.map(f=>[f.key,defaults[f.key]??(f.type==="money"?0:"")])),...(kind==="orders"?{_inspection:blankInspection()}: {})});setModal(kind);setError("");}
- function openEdit(kind:Kind,row:Row){setEditingId(row.id||null);setDraft({...row,...Object.fromEntries(configs[kind].fields.filter(f=>f.type==="money").map(f=>[f.key,Number(row[f.key]||0)/100])),...(kind==="orders"?{_inspection:parseInspection(String(row.workDone||""))||(!row.workDone&&!row.customerSignature&&!row.technicianSignature?blankInspection():null)}:{})});setModal(kind);setError("");}
+ function openEdit(kind:Kind,row:Row){setEditingId(row.id||null);setDraft({...row,...Object.fromEntries(configs[kind].fields.filter(f=>f.type==="money").map(f=>[f.key,Number(row[f.key]||0)/100])),...(kind==="orders"?{_inspection:inspectionForOrder(row)}:{})});setModal(kind);setError("");}
  async function saveEntity(kind:Kind,e:React.FormEvent){e.preventDefault();
  if(["orders","devices","contracts"].includes(kind)&&!lookup(customers,draft.customerId)){setError("Bitte eine gültige Kundennummer eingeben.");return;}
  if(["orders","contracts"].includes(kind)&&draft.deviceId&&Number(lookup(devices,draft.deviceId)?.customerId)!==Number(draft.customerId)){setError("Das Gerät gehört nicht zum ausgewählten Kunden.");return;}
@@ -204,13 +211,20 @@ function App(){
   await run(async()=>{const saved=await api(path,{method:"POST",body:JSON.stringify(p)});return saved;},saved=>"Kunde angelegt · Kundennummer: "+customerNumber(saved));return;
  }
  await run(()=>api(path,{method:editingId?"PUT":"POST",body:JSON.stringify(p)}));}
- function field(f:F){const v=draft[f.key]??"",change=(val:any)=>setDraft(x=>({...x,[f.key]:val}));let control:React.ReactNode;
+ function field(f:F){const v=draft[f.key]??"",change=(val:any)=>{
+  if(modal==="orders"&&f.type==="device"){
+   if(String(draft.deviceId||"")===String(val||""))return;
+   if(draft._inspection&&inspectionItems.some(([key])=>resultFor(draft._inspection,key)!=="nicht erfasst")&&!confirm("Gerät wechseln? Die vorhandenen Prüfergebnisse bleiben erhalten. Bitte überprüfe, ob sie zum neu ausgewählten Gerät gehören."))return;
+   setDraft(x=>({...x,deviceId:val,...(x._inspection?{_inspection:{...x._inspection,device:deviceLabel(val)}}:{})}));setError("");return;
+  }
+  setDraft(x=>({...x,[f.key]:val}));
+ };let control:React.ReactNode;
   if(f.type==="customer"){
    const c=lookup(customers,draft.customerId),query=String(draft._customerNumberQuery??(c?customerNumber(c):""));
    return <div key={f.key} className="field wide" style={{gap:10}}>
     <label className="field"><span>Kundennummer *</span><input required={f.required} value={query} placeholder="Kundennummer eingeben" autoComplete="off" aria-invalid={!!query&&!c} onChange={e=>{
      const q=e.target.value,match=findCustomerByNumber(customers,q);
-     setDraft(d=>({...d,_customerNumberQuery:q,customerId:match?.id??"",...(Number(d.customerId)!==Number(match?.id)?{deviceId:""}:{})}));setError("");
+     setDraft(d=>({...d,_customerNumberQuery:q,customerId:match?.id??"",...(Number(d.customerId)!==Number(match?.id)?{deviceId:"",...(d._inspection&&d.deviceId?{_inspection:{...d._inspection,device:""}}:{})}:{})}));setError("");
     }}/></label>
     {c?<div style={{background:"#f3f6f9",border:"1px solid #dfe6ed",borderRadius:10,padding:14,display:"grid",gap:6}} aria-live="polite">
      <strong>{customerName(c.id)}</strong>{c.companyName&&c.name!==c.companyName&&<small>{c.name}</small>}
@@ -220,7 +234,7 @@ function App(){
   }
   if(modal==="orders"&&f.key==="workDone"){
    if(draft._inspection)return <div key={f.key} className="field wide"><InspectionEditor report={draft._inspection} onChange={r=>setDraft(d=>({...d,_inspection:r}))}/><button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,workDone:formatInspection(d._inspection),_inspection:null}))}>Als Freitext bearbeiten</button></div>;
-   return <div key={f.key} className="field wide"><label className="field"><span>{f.label}</span><textarea rows={8} value={v} onChange={e=>change(e.target.value)}/></label>{(!String(v).trim()||parseInspection(String(v)))&&<button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,_inspection:parseInspection(String(d.workDone||""))||blankInspection()}))}>Feste Prüfliste verwenden</button>}</div>;
+   return <div key={f.key} className="field wide"><label className="field"><span>{f.label}</span><textarea rows={8} value={v} onChange={e=>change(e.target.value)}/></label>{(!String(v).trim()||parseInspection(String(v)))&&<button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,_inspection:inspectionForOrder(d,true)}))}>Feste Prüfliste verwenden</button>}</div>;
   }
   if(f.type==="signature")control=<Signature value={v} onChange={change}/>;
   else if(f.type==="textarea")control=<textarea rows={3} value={v} onChange={e=>change(e.target.value)}/>;
@@ -349,6 +363,7 @@ function App(){
 }
 function Metric({label,value,icon,onClick}:{label:string;value:string;icon?:React.ReactNode;onClick?:()=>void}){const content=<><div className="metric-title">{label}{icon&&<span>{icon}</span>}</div><strong>{value}</strong></>;return onClick?<button type="button" className="metric" style={{textAlign:"left",cursor:"pointer",font:"inherit",color:"inherit"}} onClick={onClick}>{content}</button>:<div className="metric">{content}</div>}
 export default App;
+
 
 
 
