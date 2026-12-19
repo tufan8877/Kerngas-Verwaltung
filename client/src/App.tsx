@@ -69,15 +69,25 @@ const legacyInspectionGroups:readonly InspectionGroup[]=[
   ["pressure","Heizungsanlagendruck",false],["hotwater","Warmwasserbereitung",false],["operation","Heizbetrieb",false]
  ]}
 ] as const;
-const inspectionGroups:readonly InspectionGroup[]=[
+const previousInspectionGroups:readonly InspectionGroup[]=[
  {title:legacyInspectionGroups[0].title,items:[...legacyInspectionGroups[0].items,["flueMonitor","Abgaswächter (Funktionsprüfung)",false],["coAlarm","Kohlenmonoxidmelder (CO-Melder)","co"]]},
  {title:legacyInspectionGroups[1].title,items:[...legacyInspectionGroups[1].items,["ntc","NTC-Fühler",false],["wiring","Elektrische Leitungen / Kabelbaum (Sichtprüfung)","visual"]]}
 ];
-type Inspection={device:string;results:Record<string,string>;notes:string;assessment:string;legacy?:boolean};
-const groupsFor=(report:Inspection)=>report.legacy?legacyInspectionGroups:inspectionGroups;
+const inspectionGroups:readonly InspectionGroup[]=[
+ {title:previousInspectionGroups[0].title,items:previousInspectionGroups[0].items.flatMap(item=>item[0]==="gas"?[item,["gasValve","Gasarmatur (Dichtheitskontrolle)",true] as const]:[item])},
+ previousInspectionGroups[1]
+];
+type PressureStatus="nicht erfasst"|"gemessen"|"nicht gemessen";
+type Inspection={device:string;results:Record<string,string>;notes:string;assessment:string;legacy?:boolean;previous?:boolean;pressureStatus?:PressureStatus;restPressure?:string;flowPressure?:string};
+const groupsFor=(report:Inspection)=>report.legacy?legacyInspectionGroups:report.previous?previousInspectionGroups:inspectionGroups;
 const itemsFor=(report:Inspection)=>groupsFor(report).flatMap(g=>[...g.items]);
 const inspectionItems=inspectionGroups.flatMap(g=>[...g.items]);
-const blankInspection=(legacy=false):Inspection=>({device:"",results:{},notes:"",assessment:"",legacy});
+const blankInspection=(legacy=false,previous=false):Inspection=>({device:"",results:{},notes:"",assessment:"",legacy,previous,pressureStatus:"nicht erfasst",restPressure:"",flowPressure:""});
+const hasPressureSection=(r:Inspection)=>!r.legacy&&!r.previous;
+const pressureStatusFor=(r:Inspection)=>r.pressureStatus||"nicht erfasst";
+const pressureValue=(v:string|undefined)=>String(v||"").trim().replace(".",",");
+const validPressure=(v:string|undefined)=>/^[+-]?\d+(?:[,.]\d+)?$/.test(String(v||"").trim())&&Number.isFinite(Number(String(v).trim().replace(",",".")));
+const incompletePressure=(r:Inspection)=>hasPressureSection(r)&&pressureStatusFor(r)==="gemessen"&&(!validPressure(r.restPressure)||!validPressure(r.flowPressure));
 const resultOptions=(kind:InspectionItem[2])=>kind==="co"?["nicht erfasst","vorhanden","nicht vorhanden – dem Kunden empfohlen","nicht vorhanden – Empfehlung ausstehend"]:["nicht erfasst",...(kind==="visual"?["optisch in Ordnung","optisch auffällig"]:kind?["dicht","undicht"]:["in Ordnung","defekt"]), "nicht geprüft","nicht zutreffend"];
 const resultFor=(report:Inspection,key:string)=>report.results[key]||"nicht erfasst";
 function inspectionAssessment(report:Inspection){
@@ -87,21 +97,23 @@ function inspectionAssessment(report:Inspection){
  const main=faults.length?"Bei der Überprüfung wurden Beanstandungen festgestellt: "+faults.join(", ")+".":good?"Bei den als geprüft dokumentierten Punkten wurden keine Beanstandungen festgestellt.":"Es liegen keine als geprüft dokumentierten Prüfergebnisse vor.";
  const co=resultFor(report,"coAlarm");
  const coNote=report.legacy?"":co==="vorhanden"?" CO-Melder vorhanden; eine Funktionsprüfung des Melders ist damit nicht dokumentiert.":co==="nicht vorhanden – dem Kunden empfohlen"?" Kein CO-Melder vorhanden. Die Anschaffung wurde dem Kunden empfohlen.":co==="nicht vorhanden – Empfehlung ausstehend"?" Kein CO-Melder vorhanden. Die Empfehlung an den Kunden steht noch aus.":"";
- return main+(unchecked?" "+(unchecked===1?"Ein Prüfpunkt wurde nicht geprüft oder ist noch nicht erfasst.":unchecked+" Prüfpunkte wurden nicht geprüft oder sind noch nicht erfasst.")+" Eine vollständige Beurteilung ist daher nicht möglich.":"")+coNote;
+ const pressureNote=hasPressureSection(report)?pressureStatusFor(report)==="gemessen"?" Die Druckmesswerte werden ohne automatische Bewertung dokumentiert.":pressureStatusFor(report)==="nicht gemessen"?" Gasarmaturdruck wurde nicht gemessen.":" Gasarmaturdruck ist nicht erfasst.":"";
+ return main+(unchecked?" "+(unchecked===1?"Ein Prüfpunkt wurde nicht geprüft oder ist noch nicht erfasst.":unchecked+" Prüfpunkte wurden nicht geprüft oder sind noch nicht erfasst.")+" Eine vollständige Beurteilung ist daher nicht möglich.":"")+coNote+pressureNote;
 }
-function hasInspection(report:Inspection){return !!(report.device.trim()||report.notes.trim()||report.assessment.trim()||itemsFor(report).some(([key])=>resultFor(report,key)!=="nicht erfasst"));}
+function hasInspection(report:Inspection){return !!(report.device.trim()||report.notes.trim()||report.assessment.trim()||itemsFor(report).some(([key])=>resultFor(report,key)!=="nicht erfasst")||(hasPressureSection(report)&&pressureStatusFor(report)!=="nicht erfasst"));}
 function formatInspection(report:Inspection){
  if(!hasInspection(report))return "";
  return ["Technische Überprüfung – Gerät: "+(report.device.trim()||"nicht angegeben"),
  ...groupsFor(report).map(g=>g.title+"\n"+g.items.map(([key,label])=>"- "+label+" – "+resultFor(report,key)).join("\n")),
+ ...(hasPressureSection(report)?["Messwerte – Gasarmaturdruck:\n- Messstatus – "+pressureStatusFor(report)+(pressureStatusFor(report)==="gemessen"?"\n- Ruhedruck – "+pressureValue(report.restPressure)+" mbar\n- Fließdruck – "+pressureValue(report.flowPressure)+" mbar":"")]:[]),
  ...(report.notes.trim()?["Weitere Arbeiten / Hinweise:\n"+report.notes.trim()]:[]),
  "Abschließende Beurteilung:\n"+inspectionAssessment(report),
  ...(report.assessment.trim()?["Ergänzende Beurteilung / Maßnahmen:\n"+report.assessment.trim()]:[])].join("\n\n");
 }
-function parseInspectionVersion(text:string,legacy:boolean):Inspection|null{
+function parseInspectionVersion(text:string,legacy:boolean,previous=false):Inspection|null{
  const prefix="Technische Überprüfung – Gerät: ";
  if(!text.startsWith(prefix))return null;
- const lines=text.split("\n"),report=blankInspection(legacy);
+ const lines=text.split("\n"),report=blankInspection(legacy,previous);
  report.device=lines[0].slice(prefix.length);
  for(const [key,label,tight] of itemsFor(report)){
   const start="- "+label+" – ",line=lines.find(l=>l.startsWith(start));
@@ -110,17 +122,29 @@ function parseInspectionVersion(text:string,legacy:boolean):Inspection|null{
   if(!resultOptions(tight).includes(value))return null;
   report.results[key]=value;
  }
+ if(hasPressureSection(report)){
+  const heading=lines.indexOf("Messwerte – Gasarmaturdruck:");
+  if(heading<0)return null;
+  const status=lines[heading+1]?.replace(/^- Messstatus – /,"");
+  if(status!=="nicht erfasst"&&status!=="gemessen"&&status!=="nicht gemessen")return null;
+  report.pressureStatus=status;
+  if(status==="gemessen"){
+   const rest=lines[heading+2]?.match(/^- Ruhedruck – (.+) mbar$/),flow=lines[heading+3]?.match(/^- Fließdruck – (.+) mbar$/);
+   if(!rest||!flow||!validPressure(rest[1])||!validPressure(flow[1]))return null;
+   report.restPressure=rest[1];report.flowPressure=flow[1];
+  }
+ }
  const n=text.indexOf("\n\nWeitere Arbeiten / Hinweise:\n"),a=text.indexOf("\n\nAbschließende Beurteilung:\n");
  const extra=text.indexOf("\n\nErgänzende Beurteilung / Maßnahmen:\n",a);
  if(n!==-1&&a>n)report.notes=text.slice(n+"\n\nWeitere Arbeiten / Hinweise:\n".length,a);
  if(extra!==-1)report.assessment=text.slice(extra+"\n\nErgänzende Beurteilung / Maßnahmen:\n".length);
  return formatInspection(report)===text?report:null;
 }
-function parseInspection(text:string):Inspection|null{return parseInspectionVersion(text,false)||parseInspectionVersion(text,true);}
+function parseInspection(text:string):Inspection|null{return parseInspectionVersion(text,false)||parseInspectionVersion(text,false,true)||parseInspectionVersion(text,true);}
 function InspectionEditor({report,onChange}:{report:Inspection;onChange:(r:Inspection)=>void}){
  const count=itemsFor(report).filter(([key])=>resultFor(report,key)!=="nicht erfasst").length;
  return <div className="field wide" style={{gap:14}}>
-  <div><h3 style={{margin:"0 0 5px"}}>Durchgeführte Arbeiten – Prüfliste</h3><small>{count} von {itemsFor(report).length} Prüfpunkten erfasst. Nur tatsächlich durchgeführte Kontrollen dokumentieren.</small>{report.legacy&&<div><button type="button" className="text-button" onClick={()=>onChange({...report,legacy:false})}>Prüfliste um neue Prüfpunkte erweitern</button></div>}</div>
+  <div><h3 style={{margin:"0 0 5px"}}>Durchgeführte Arbeiten – Prüfliste</h3><small>{count} von {itemsFor(report).length} Prüfpunkten erfasst. Nur tatsächlich durchgeführte Kontrollen dokumentieren.</small>{(report.legacy||report.previous)&&<div><button type="button" className="text-button" onClick={()=>onChange({...report,legacy:false,previous:false})}>Prüfliste um neue Prüfpunkte erweitern</button></div>}</div>
   <label className="field"><span>Gerätebezeichnung</span><input maxLength={180} placeholder="Hersteller / Modell eingeben" value={report.device} onChange={e=>onChange({...report,device:e.target.value})}/></label>
   {groupsFor(report).map(group=><div key={group.title} style={{border:"1px solid #dfe6ed",borderRadius:12,padding:14,display:"grid",gap:12}}>
    <h4 style={{margin:0}}>{group.title.slice(0,-1)}</h4>
@@ -129,6 +153,14 @@ function InspectionEditor({report,onChange}:{report:Inspection;onChange:(r:Inspe
      {resultOptions(tight).map(v=><option key={v} value={v}>{v[0].toUpperCase()+v.slice(1)}</option>)}
     </select></label>)}
   </div>)}
+  {hasPressureSection(report)&&<div style={{border:"1px solid #dfe6ed",borderRadius:12,padding:14,display:"grid",gap:12}}>
+   <h4 style={{margin:0}}>Messwerte – Gasarmaturdruck</h4>
+   <label className="field"><span>Messstatus</span><select value={pressureStatusFor(report)} onChange={e=>{const status=e.target.value as PressureStatus;onChange({...report,pressureStatus:status,...(status!=="gemessen"?{restPressure:"",flowPressure:""}:{})});}}><option value="nicht erfasst">Nicht erfasst</option><option value="gemessen">Gemessen</option><option value="nicht gemessen">Nicht gemessen</option></select></label>
+   {pressureStatusFor(report)==="gemessen"&&<div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:12}}>
+    <label className="field"><span>Ruhedruck (mbar) *</span><input inputMode="decimal" maxLength={20} required value={report.restPressure||""} placeholder="Messwert" onChange={e=>onChange({...report,restPressure:e.target.value})}/></label>
+    <label className="field"><span>Fließdruck (mbar) *</span><input inputMode="decimal" maxLength={20} required value={report.flowPressure||""} placeholder="Messwert" onChange={e=>onChange({...report,flowPressure:e.target.value})}/></label>
+   </div>}
+  </div>}
   <label className="field"><span>Weitere Arbeiten / Hinweise</span><textarea rows={3} maxLength={1500} value={report.notes} onChange={e=>onChange({...report,notes:e.target.value})}/></label>
   <div className="field"><span>Abschließende Beurteilung (automatisch)</span><div aria-live="polite" style={{background:"#f3f6f9",borderRadius:10,padding:12,fontSize:14,lineHeight:1.55}}>{inspectionAssessment(report)}</div></div>
   <label className="field"><span>Ergänzende Beurteilung / Maßnahmen (optional)</span><textarea rows={3} maxLength={1500} value={report.assessment} onChange={e=>onChange({...report,assessment:e.target.value})}/></label>
@@ -206,6 +238,7 @@ function App(){
  }
  if(kind==="orders"&&draft._inspection){
   const report:Inspection=draft._inspection;
+  if(incompletePressure(report)){setError("Bitte bei Gemessen sowohl Ruhedruck als auch Fließdruck als gültige Messwerte in mbar eingeben.");return;}
   if((hasInspection(report)||draft.status==="done")&&!report.device.trim()){setError("Bitte die Gerätebezeichnung in der Prüfliste eingeben.");return;}
   p.workDone=formatInspection(report);
   if(p.workDone.length>5000){setError("Der Arbeitsbericht ist zu lang. Bitte die zusätzlichen Hinweise kürzen.");return;}
@@ -225,7 +258,7 @@ function App(){
  function field(f:F){const v=draft[f.key]??"",change=(val:any)=>{
   if(modal==="orders"&&f.type==="device"){
    if(String(draft.deviceId||"")===String(val||""))return;
-   if(draft._inspection&&inspectionItems.some(([key])=>resultFor(draft._inspection,key)!=="nicht erfasst")&&!confirm("Gerät wechseln? Die vorhandenen Prüfergebnisse bleiben erhalten. Bitte überprüfe, ob sie zum neu ausgewählten Gerät gehören."))return;
+   if(draft._inspection&&(inspectionItems.some(([key])=>resultFor(draft._inspection,key)!=="nicht erfasst")||pressureStatusFor(draft._inspection)==="gemessen")&&!confirm("Gerät wechseln? Die vorhandenen Prüfergebnisse und Messwerte bleiben erhalten. Bitte überprüfe, ob sie zum neu ausgewählten Gerät gehören."))return;
    setDraft(x=>({...x,deviceId:val,...(x._inspection?{_inspection:{...x._inspection,device:deviceLabel(val)}}:{})}));setError("");return;
   }
   setDraft(x=>({...x,[f.key]:val}));
@@ -244,7 +277,7 @@ function App(){
    </div>;
   }
   if(modal==="orders"&&f.key==="workDone"){
-   if(draft._inspection)return <div key={f.key} className="field wide"><InspectionEditor report={draft._inspection} onChange={r=>setDraft(d=>({...d,_inspection:r}))}/><button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,workDone:formatInspection(d._inspection),_inspection:null}))}>Als Freitext bearbeiten</button></div>;
+   if(draft._inspection)return <div key={f.key} className="field wide"><InspectionEditor report={draft._inspection} onChange={r=>setDraft(d=>({...d,_inspection:r}))}/><button type="button" className="text-button" onClick={()=>{if(incompletePressure(draft._inspection)){setError("Bitte zuerst beide Druckmesswerte eingeben oder den Messstatus ändern.");return;}setDraft(d=>({...d,workDone:formatInspection(d._inspection),_inspection:null}));}}>Als Freitext bearbeiten</button></div>;
    return <div key={f.key} className="field wide"><label className="field"><span>{f.label}</span><textarea rows={8} value={v} onChange={e=>change(e.target.value)}/></label>{(!String(v).trim()||parseInspection(String(v)))&&<button type="button" className="text-button" onClick={()=>setDraft(d=>({...d,_inspection:inspectionForOrder(d,true)}))}>Feste Prüfliste verwenden</button>}</div>;
   }
   if(f.type==="signature")control=<Signature value={v} onChange={change}/>;
@@ -374,6 +407,7 @@ function App(){
 }
 function Metric({label,value,icon,onClick}:{label:string;value:string;icon?:React.ReactNode;onClick?:()=>void}){const content=<><div className="metric-title">{label}{icon&&<span>{icon}</span>}</div><strong>{value}</strong></>;return onClick?<button type="button" className="metric" style={{textAlign:"left",cursor:"pointer",font:"inherit",color:"inherit"}} onClick={onClick}>{content}</button>:<div className="metric">{content}</div>}
 export default App;
+
 
 
 
