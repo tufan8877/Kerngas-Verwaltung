@@ -20,7 +20,7 @@ const settingSchema=z.object({
 }).strict();
 const defaults={companyName:"KERNGAS Gasgeraeteservice",address:"",phone:"",email:"",website:"kerngas.at",iban:"",bic:"",uid:"",taxMode:"unset" as const,invoicePrefix:"KG",footer:""};
 const draftSchema=z.object({
- customerId:z.coerce.number().int().positive(),orderId:z.coerce.number().int().positive().nullable().optional(),
+ customerId:z.coerce.number().int().positive(),orderId:z.coerce.number().int().positive(),
  notes:z.string().max(2000).optional(),
  method:z.enum(["cash","card","bank","open"]).default("open"),
  items:z.array(z.object({description:z.string().trim().min(2).max(700),
@@ -155,7 +155,8 @@ export function registerBilling(app:Express){
   const [c]=await db.select().from(customers).where(eq(customers.id,i.customerId));
   const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
-  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;const paymentRows=await db.select().from(payments).where(eq(payments.invoiceId,i.id));sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?.number||undefined},rows,c,company,order?.scheduledOn,paymentRows),(printable.number||"Rechnung")+".pdf");
+  const linkedNumber=order&&!order.number?(await db.select().from(invoices).where(eq(invoices.orderId,order.id))).filter(x=>x.status!=="draft"&&x.number).sort((a,b)=>a.id-b.id)[0]?.number:undefined;
+  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;const paymentRows=await db.select().from(payments).where(eq(payments.invoiceId,i.id));sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?(order.number||linkedNumber||"A-"+order.id):undefined},rows,c,company,order?.scheduledOn,paymentRows),(printable.number||"Rechnung")+".pdf");
  }));
  app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
  app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{

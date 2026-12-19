@@ -26,6 +26,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  let detailY=686;
  if(invoice.status==="issued"&&invoice.dueOn){txt(p,"Fällig am: "+invoice.dueOn,32,detailY,font);detailY-=18;}
  if(serviceDate){txt(p,"Leistungsdatum: "+serviceDate,32,detailY,font);detailY-=18;}
+ if(invoice.orderNumber){txt(p,"Serviceauftragsnummer: "+invoice.orderNumber,32,detailY,font);detailY-=18;}
  const snap=readSnapshot(invoice.customerSnapshot);
  txt(p,"Rechnung an",32,detailY-3,bold,11);
  let y=detailY-21;
