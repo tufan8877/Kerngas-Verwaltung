@@ -28,6 +28,8 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  if(invoice.status==="issued"&&invoice.dueOn){txt(p,"Fällig am: "+invoice.dueOn,32,detailY,font);detailY-=18;}
  if(serviceDate){txt(p,"Leistungsdatum: "+serviceDate,32,detailY,font);detailY-=18;}
  if(invoice.orderNumber){txt(p,"Serviceauftragsnummer: "+invoice.orderNumber,32,detailY,font);detailY-=18;}
+ const clientNumber=customerNumber({id:invoice.customerId??customer?.id});
+ if(clientNumber){txt(p,"Kundennummer: "+clientNumber,32,detailY,font);detailY-=18;}
  const snap=readSnapshot(invoice.customerSnapshot);
  txt(p,"Rechnung an",32,detailY-3,bold,11);
  let y=detailY-21;
@@ -120,7 +122,7 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
   return out.length?out:[""];
  };
  txt(p,"ARBEITSBERICHT",32,y,bold,21);y-=33;
- const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kundennummer",customer?customerNumber(customer):"-"],["Kunde",[customer?.companyName,customer?.name].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" / ")],["Adresse",customer?customerAddress(customer):"-"],["Telefon",customer?.phone],["E-Mail",customer?.email],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
+ const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kundennummer",customerNumber({id:order.customerId??customer?.id})||"-"],["Kunde",[customer?.companyName,customer?.name].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" / ")],["Adresse",customer?customerAddress(customer):"-"],["Telefon",customer?.phone],["E-Mail",customer?.email],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
  for(const [a,b] of entries){
   if(y<190)page();txt(p,a+":",32,y,bold,10);const valueLines=wrapReportLine(String(b||"-"),font,401);for(const line of valueLines){if(y<82)page();txt(p,line,162,y,font,10);y-=14;}y-=8;
  }
