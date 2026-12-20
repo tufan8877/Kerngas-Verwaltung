@@ -78,7 +78,28 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
   p.drawLine({start:{x:32,y:rowY+5},end:{x:565,y:rowY+5},thickness:.5,color:rgb(.9,.91,.94)});
   rowY-=7;
  }
- if(rowY<(cs.iban?190:175))rowY=addContinuation();
+ // Reserve space for the payment block on the same page as the totals.
+ const paymentLines:{text:string;font:PDFFont;size:number;advance:number}[]=[];
+ const addPaymentText=(value:string,f:PDFFont,size:number,advance:number)=>{
+  let line="";
+  for(const word of clean(value).split(/\s+/)){
+   const next=line?line+" "+word:word;
+   if(line&&f.widthOfTextAtSize(next,size)>531){paymentLines.push({text:line,font:f,size,advance});line="";}
+   if(line)line+=" ";
+   for(const c of word){
+    if(line&&f.widthOfTextAtSize(line+c,size)>531){paymentLines.push({text:line,font:f,size,advance});line="";}
+    line+=c;
+   }
+  }
+  if(line)paymentLines.push({text:line,font:f,size,advance});
+ };
+ if(cs.iban){
+  if(invoice.taxMode==="small_business")addPaymentText("Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",font,10,22);
+  addPaymentText("Bitte bei Überweisungen die Kundennummer, Serviceauftragsnummer oder Rechnungsnummer als Zahlungsreferenz angeben.",font,11,17);
+  addPaymentText("IBAN: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),bold,12,18);
+ }
+ const paymentHeight=paymentLines.slice(0,-1).reduce((sum,line)=>sum+line.advance,0);
+ if(rowY<(cs.iban?97+paymentHeight+92:175))rowY=addContinuation();
  const totalY=rowY-19;
  const rightAmount=(value:number,y:number,f:typeof font,size:number)=>{const label=euro(value);txt(p,label,563-f.widthOfTextAtSize(label,size),y,f,size);};
  txt(p,"Netto",330,totalY,bold,10);rightAmount(invoice.netCents,totalY,bold,10);
@@ -86,11 +107,10 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  rightAmount(invoice.vatCents,totalY-19,font,10);
  p.drawLine({start:{x:325,y:totalY-29},end:{x:566,y:totalY-29},thickness:1,color:red});
  txt(p,"GESAMT",330,totalY-48,bold,12);rightAmount(invoice.grossCents,totalY-48,bold,12);
- if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.iban){
-  txt(p,"Bitte bei Überweisungen die Kundennummer, Serviceauftragsnummer oder Rechnungsnummer als Zahlungsreferenz angeben.",32,94,font,8);
-  txt(p,"IBAN: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),32,82,font,8);
- }
+  let paymentY=totalY-78;
+  for(const line of paymentLines){txt(p,line.text,32,paymentY,line.font,line.size);paymentY-=line.advance;}
+ }else if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
  pdf.getPages().forEach((page,i)=>{
   txt(page,"KERNGAS | Verwaltungsbeleg",32,26,font,8,grey);
