@@ -1,3 +1,5 @@
+import {customerNumber} from "../shared/customer-number";
+import type {MailReferences} from "../shared/mail-template";
 import type {Express,Request,Response,NextFunction} from "express";
 import {and,desc,eq,sql} from "drizzle-orm";
 import {db} from "./db";
@@ -17,6 +19,7 @@ async function makeAttachments(p:MailInput){
  const [c]=await db.select().from(customers).where(eq(customers.id,p.customerId));
  if(!c||!c.email||c.email.trim().toLowerCase()!==p.recipient.toLowerCase())throw new MailError("Die E-Mail-Adresse stimmt nicht mit der gespeicherten Kundenadresse überein. Bitte Kundenakte prüfen.");
  const files:{filename:string;content:Buffer}[]=[];
+ const references:MailReferences={customerNumber:customerNumber(c)};
  const i=p.invoiceId?(await db.select().from(invoices).where(eq(invoices.id,p.invoiceId)))[0]:undefined;
  const o=p.orderId?(await db.select().from(orders).where(eq(orders.id,p.orderId)))[0]:undefined;
  if(p.invoiceId&&(!i||i.customerId!==c.id||!validRealInvoice(i)))throw new MailError("Nur ausgestellte, echte Rechnungen dieses Kunden dürfen versendet werden.");
@@ -28,6 +31,7 @@ async function makeAttachments(p:MailInput){
   const linked=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
   const linkedNumber=linked&&!linked.number?(await db.select().from(invoices).where(eq(invoices.orderId,linked.id))).filter(x=>x.status!=="draft"&&x.number).sort((a,b)=>a.id-b.id)[0]?.number:undefined;
   const service=invoiceServiceInfo(safeJson(i.customerSnapshot),linked?.scheduledOn,linked?(linked.number||linkedNumber||"A-"+linked.id):undefined);
+  references.invoiceNumber=i.number!;references.orderNumber=service.orderNumber||undefined;
   const items=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   files.push({filename:pdfName("Rechnung-",i.number!),content:Buffer.from(await makeInvoicePdf({...i,orderNumber:service.orderNumber},items,c,safeJson(i.companySnapshot),service.date,ps))});
  }
@@ -35,11 +39,12 @@ async function makeAttachments(p:MailInput){
   const d=o.deviceId?(await db.select().from(devices).where(eq(devices.id,o.deviceId)))[0]:null;
   const linked=(await db.select().from(invoices).where(eq(invoices.orderId,o.id))).filter(i=>i.status!=="draft"&&i.number).sort((a,b)=>a.id-b.id);
   const number=o.number||linked[0]?.number||"A-"+o.id;
+  references.orderNumber=number;
   files.push({filename:pdfName("Arbeitsbericht-",number),content:Buffer.from(await makeOrderPdf({...o,reportNumber:number},c,d))});
  }
- if(p.contractId){const [contract]=await db.select().from(contracts).where(eq(contracts.id,p.contractId));if(!contract||contract.customerId!==c.id||contract.status!=="active")throw new MailError("Nur aktive Wartungsverträge dieses Kunden können erinnert werden.");}
+ if(p.contractId){const [contract]=await db.select().from(contracts).where(eq(contracts.id,p.contractId));if(!contract||contract.customerId!==c.id||contract.status!=="active")throw new MailError("Nur aktive Wartungsverträge dieses Kunden können erinnert werden.");references.contractLabel=contract.title;}
  if(files.reduce((s,f)=>s+f.content.length,0)>10*1024*1024)throw new MailError("PDF-Anhänge überschreiten 10 MB.",413);
- return files;
+ return {files,references};
 }
 export function registerMail(app:Express){
  app.get("/api/mail/status",(_req,res)=>res.json(mailPublicStatus()));
@@ -52,7 +57,7 @@ export function registerMail(app:Express){
  app.post("/api/mail/send",wrap(async(req,res)=>{
   const parsed=mailSchema.safeParse(req.body);if(!parsed.success)throw new MailError("Bitte Empfänger, Dokumente, Betreff und Nachricht prüfen und Versand bestätigen.");
   const cfg=mailConfig();if(!cfg)throw new MailError("E-Mail-Versand noch nicht eingerichtet. MAIL_PROVIDER und Zugangsdaten bei Render hinterlegen.",503);
-  const p=parsed.data,files=await makeAttachments(p);
+  const p=parsed.data,{files,references}=await makeAttachments(p);
   const metadata:MailLog={requestId:p.requestId,fingerprint:fingerprint(p),recipient:p.recipient,subject:p.subject,kind:p.kind,documents:files.map(f=>f.filename),provider:cfg.provider};
   // Durable outbox marker before contacting the provider. No automatic retries.
   const row=await db.transaction(async tx=>{
@@ -65,7 +70,7 @@ export function registerMail(app:Express){
    const [created]=await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"email",entityId:p.customerId,action:"pending",summary:JSON.stringify(metadata)}).returning();return created;
   });
   let messageId:string;
-  try{const result=await sendCustomerMail(cfg,{recipient:p.recipient,subject:p.subject,body:p.body,attachments:files,requestId:p.requestId});messageId=result.messageId;}
+  try{const result=await sendCustomerMail(cfg,{recipient:p.recipient,subject:p.subject,body:p.body,attachments:files,requestId:p.requestId,kind:p.kind,references,invoice:!!p.invoiceId,report:!!p.orderId});messageId=result.messageId;}
   catch(e){console.error("E-Mail Versandstatus unklar",{name:e instanceof Error?e.name:"unknown"});await db.update(auditEvents).set({action:"unknown"}).where(eq(auditEvents.id,row.id));throw new MailError("Versand nicht bestätigt. Bitte beim Postfach bzw. Versanddienst prüfen, bevor du erneut sendest.",502);}
   try{await db.update(auditEvents).set({action:"sent",summary:JSON.stringify({...metadata,messageId})}).where(eq(auditEvents.id,row.id));}
   catch{throw new MailError("Versanddienst nahm die Nachricht an, aber das Protokoll konnte nicht aktualisiert werden. Nicht erneut senden; Verlauf beim Anbieter prüfen.",503);}
