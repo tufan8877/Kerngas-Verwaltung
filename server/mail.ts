@@ -6,6 +6,7 @@ import {makeOrderPdf,makeInvoicePdf} from "./pdf";
 import {invoiceServiceInfo} from "../shared/document-guards";
 import {mailSchema,fingerprint,priorMailDecision,parseMailLog,validRealInvoice,validRealOrder,type MailLog,type MailInput} from "./mail-format";
 import {mailConfig,mailPublicStatus,sendCustomerMail} from "./mail-transport";
+import {createTestMailHandler} from "./mail-test";
 class MailError extends Error{constructor(message:string,public status=400){super(message);}}
 const safeJson=(s:string|null)=>{try{return JSON.parse(s||"{}");}catch{return {};}};
 const pdfName=(prefix:string,n:string)=>prefix+n.replace(/[^A-Za-z0-9._-]/g,"_")+".pdf";
@@ -41,6 +42,7 @@ async function makeAttachments(p:MailInput){
 }
 export function registerMail(app:Express){
  app.get("/api/mail/status",(_req,res)=>res.json(mailPublicStatus()));
+ app.post("/api/mail/test",createTestMailHandler());
  app.get("/api/mail/history/:customerId",wrap(async(req,res)=>{
   const n=Number(req.params.customerId);if(!Number.isSafeInteger(n)||n<1||n>2147483647)throw new MailError("Ungültiger Kunde.");
   const rows=await db.select().from(auditEvents).where(and(eq(auditEvents.entity,"email"),eq(auditEvents.entityId,n))).orderBy(desc(auditEvents.id)).limit(100);
