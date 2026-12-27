@@ -311,3 +311,56 @@ button:focus-visible,a:focus-visible{outline:2px solid #ed273a;outline-offset:3p
 @media(prefers-reduced-motion:reduce){
   .sidebar,.nav-item,.btn{transition:none}
 }
+
+
+/* Comfortable reading sizes without changing the responsive layout. */
+:root{
+  --type-body:1.125rem;
+  --type-label:1rem;
+  --type-control:1.0625rem;
+  --type-secondary:.9375rem;
+  --type-small:.875rem;
+}
+body{font-size:var(--type-body);line-height:1.5}
+h1{font-size:clamp(2rem,2.4vw,2.625rem)}
+h2{font-size:clamp(1.5rem,1.8vw,1.875rem)}
+h3{font-size:1.3125rem}
+h4{font-size:1.125rem}
+.nav-item{font-size:var(--type-control)}
+.nav-caption,.nav-bottom{font-size:var(--type-secondary)}
+.crumb,.topuser{font-size:var(--type-label)}
+.eyebrow{font-size:var(--type-small)}
+.subtle,.hint,.error,.success,.customer-history-text{font-size:var(--type-label)}
+.btn,.btn.full,.text-button{font-size:var(--type-control)}
+.mini{font-size:var(--type-label)}
+.metric-title{font-size:var(--type-label)}
+.metric strong{font-size:clamp(1.875rem,2.25vw,2.375rem)}
+.listline strong,.due,.customer-info-grid strong,.customer-result-info strong,.customer-invoice-link{font-size:var(--type-control)}
+.listline small,.customer-result-info small,.customer-contact-name,.customer-result-counts,.customer-info-grid small{font-size:var(--type-secondary)}
+.status{font-size:var(--type-small)}
+th{font-size:var(--type-secondary)}
+td{font-size:var(--type-label)}
+.field span{font-size:var(--type-label)}
+.field input,.field select,.field textarea,.invoice-line input,.searchbox input,.customer-searchbox input{font-size:var(--type-control)}
+.field small,.signature small,.footer{font-size:var(--type-secondary)}
+.login-card h1{font-size:2rem}
+/* The inspection labels and assessment previously had inline pixel sizes. */
+.inspection-row span{font-size:var(--type-label)!important}
+.field [aria-live="polite"]{font-size:var(--type-label)!important}
+@media(max-width:600px){
+  :root{
+    --type-body:1.0625rem;
+    --type-control:1rem;
+    --type-label:1rem;
+    --type-secondary:.875rem;
+    --type-small:.875rem;
+  }
+  h1{font-size:1.875rem}
+  h2{font-size:1.5rem}
+  h3{font-size:1.25rem}
+  .crumb{font-size:.875rem}
+  .metric-title{font-size:.9375rem}
+  .metric strong{font-size:1.75rem}
+}
+/* Retain a readable size even when native browser text settings are increased. */
+.metric-title,.metric strong,.nav-item,.field span,.customer-result-info,.listline small{overflow-wrap:anywhere}
