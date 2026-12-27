@@ -99,3 +99,36 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
   werden weder in die echte Rechnungsnummernfolge noch in Buchhaltung oder Kalender
   übernommen. Es handelt sich um eine Simulation, nicht um einen Test sämtlicher
   Produktionsabläufe. Bestehende echte Aufträge und Rechnungen sind nicht umklassifiziert.
+
+## Verschlüsselte Datensicherungen (Phase 2)
+- Unter **Datenbankverwaltung → Datensicherung und Wiederherstellung** kann ein
+  passwortgeschütztes `.kgbackup` heruntergeladen werden. Die Datei enthält die
+  produktiven Tabellen aus `shared/schema.ts`, einschließlich Änderungsprotokoll,
+  Rechnungsnummernkreisen, ID-Sequenzen, Unterschriften und der referenzierten
+  Originaldateien aus dem privaten Supabase-Bucket. Testfälle, Sitzungen,
+  Server-Umgebungsvariablen und Zugangsdaten sind bewusst nicht enthalten.
+- Format 1: AES-256-GCM mit zufälligem Salt und IV, scrypt-Schlüsselableitung,
+  mindestens 12 Zeichen Passwort. Passwort nicht zusammen mit Backup verwahren.
+  Andere Versionen oder manipulierte Dateien werden abgewiesen.
+- Datenbankdaten werden in einem Repeatable-Read-Snapshot gelesen. Falls eine
+  referenzierte Datei fehlt oder ein Größenlimit erreicht wird, bricht der Export
+  ohne Teilsicherung ab. Grenze: 12 MiB Datenbankzeilen und 12 MiB Dokumentdateien,
+  verschlüsselte Datei maximal 32 MiB (für den kleinen Render-Tarif begrenzt).
+  Für große Bestände separate vollständige Datenbank- und Storage-Backups nutzen.
+- Die Prüfung entschlüsselt die Datei und zeigt die Anzahl der Datensätze, ohne zu
+  schreiben. Sie ersetzt keinen Wiederherstellungstest.
+- Wiederherstellung nur auf einer **neuen, leeren KERNGAS-Datenbank**: Schema
+  anhand des aktuellen Repositorys einrichten (nur neue Datenbank), eigene
+  Environment-Variablen und privaten Bucket konfigurieren, App anmelden, Datei
+  prüfen und ausdrückliche Bestätigung eingeben. Alle produktiven Tabellen
+  müssen leer sein, einschließlich Firmeneinstellungen und Audit-Protokoll.
+  Keine Live-Daten löschen oder überschreiben, um die Prüfung zu umgehen.
+- Die Datenbankübernahme erfolgt in einer Transaktion mit Tabellensperren.
+  Storage-Dateien werden mit neuen Pfaden gespeichert, nie überschrieben.
+  PostgreSQL-Sequenzen werden nur vorwärts gesetzt, auch bei Rollback können
+  dadurch Lücken entstehen. Bei Storage-/Netzwerkfehlern können nicht referenzierte
+  private Dateien zurückbleiben; das ist keine Datenbankübernahme.
+- Mindestens nach jedem Arbeitstag Sicherung herunterladen und getrennt vom
+  Server auf einem verschlüsselten Medium aufbewahren. Automatische externe
+  Sicherungen, unveränderliches PDF-Archiv und Wiederherstellungstest auf einer
+  separaten Datenbank bleiben weitere Schritte.

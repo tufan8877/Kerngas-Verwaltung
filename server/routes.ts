@@ -3,9 +3,10 @@ import {requireAdmin} from "./auth";
 import {registerCrud} from "./crud";
 import {registerBilling} from "./billing";
 import {registerFiles} from "./files";
+import {registerBackup} from "./backup";
 import {registerTestMode} from "./test-mode";
 export function registerRoutes(app:Express){
  app.use("/api",requireAdmin);
- registerCrud(app);registerBilling(app);registerFiles(app);registerTestMode(app);
+ registerCrud(app);registerBilling(app);registerFiles(app);registerTestMode(app);registerBackup(app);
 }
 
