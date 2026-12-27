@@ -167,3 +167,6 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
   https://developers.brevo.com/reference/send-transac-email .
 - Kein Schema-Push erforderlich. Die Tests simulieren den HTTPS-Anbieter,
   sie versenden keine echte E-Mail. Live-Konfiguration und Versandtest stehen aus.
+
+### Test-E-Mail
+Unter **Einstellungen → E-Mail-Versand** kann der Administrator nach Bestätigung eine Test-E-Mail mit einem klar markierten Muster-PDF an die konfigurierte Firmenadresse (`MAIL_FROM`) senden. Der Empfänger ist serverseitig festgelegt, ohne Zugriff auf Kunden- oder Buchhaltungsdaten. Pro laufender Serverinstanz ist höchstens ein Versuch pro Minute erlaubt; bei unklarem Versandstatus Postfach und Anbieterprotokoll prüfen.
