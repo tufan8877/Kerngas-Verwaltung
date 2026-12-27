@@ -42,3 +42,18 @@ test("HTTPS provider request includes PDFs, sender, and recipient; mock only –
   assert.deepEqual(await sendCustomerMail(cfg,{recipient:input.recipient,subject:input.subject,body:input.body,attachments:[{filename:"Rechnung.pdf",content:Buffer.from("%PDF-test")}],requestId:input.requestId}),{messageId:"mock-message"});
  }finally{globalThis.fetch=original;}
 });
+
+test("test mail is confirmed, fixed to sender, contains only a sample PDF and is rate limited",async()=>{
+ const {createTestMailHandler}=await import("../server/mail-test");
+ const cfg=mailConfig({MAIL_PROVIDER:"brevo",MAIL_FROM:"office@example.org",BREVO_API_KEY:"fake"})!;
+ let now=1000,sends=0;
+ let status=200,result:unknown;
+ const res={status(n:number){status=n;return this;},json(v:unknown){result=v;return this;}} as unknown as import("express").Response;
+ const handler=createTestMailHandler({config:()=>cfg,now:()=>now,send:async(c,m)=>{sends++;assert.equal(c.from,m.recipient);assert.equal(m.recipient,"office@example.org");assert.match(m.subject,/Test-E-Mail/);assert.equal(m.attachments.length,1);assert.equal(m.attachments[0].filename,"KERNGAS-Testdokument.pdf");assert.equal(m.attachments[0].content.subarray(0,4).toString(),"%PDF");return {messageId:"mock"};}});
+ const call=async(body:unknown)=>{status=200;result=undefined;await handler({body} as import("express").Request,res);return status;};
+ assert.equal(await call({confirmed:false}),400);
+ assert.equal(await call({confirmed:true,recipient:"other@example.org"}),400);
+ assert.equal(sends,0);assert.equal(await call({confirmed:true}),200);assert.equal((result as {ok:boolean}).ok,true);assert.equal(sends,1);
+ assert.equal(await call({confirmed:true}),429);assert.equal(sends,1);
+ now+=60001;assert.equal(await call({confirmed:true}),200);assert.equal(sends,2);
+});
