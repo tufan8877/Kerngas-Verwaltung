@@ -1,3 +1,4 @@
+import {MailSetup} from "./MailComposer";
 import {useEffect,useRef,useState,type FormEvent,type ComponentType} from "react";
 import {AlertTriangle,ArrowLeft,Download,FileText,FlaskConical,Plus,Trash2,X} from "lucide-react";
 import {testBalance,testInvoiceNumber,testOrderNumber,type TestCase,type TestOrder,type TestInvoiceInput} from "../../../shared/test-mode";
@@ -35,8 +36,9 @@ export function TestMode({onBack,SignatureControl}:{onBack:()=>void;SignatureCon
  const pdfLinks=(id:number,kind:"invoice"|"order",label:string)=><div className="actions"><a className="mini" href={"/api/test-cases/"+id+"/"+kind+".pdf?preview=1"} target="_blank" rel="noreferrer"><FileText size={15}/> {label} öffnen</a><a className="mini" href={"/api/test-cases/"+id+"/"+kind+".pdf"}><Download size={15}/> PDF</a></div>;
  return <>
   <div className="section-head"><div><p className="eyebrow">KERNGAS / TESTBEREICH</p><h1><FlaskConical size={25}/> Testmodus</h1><p className="subtle">Serviceaufträge und Rechnungen ohne echte Buchung ausprobieren.</p></div><button className="btn ghost" onClick={onBack}><ArrowLeft size={17}/> Echte Verwaltung</button></div>
-  <div className="hint" style={{borderColor:"#ed273a",background:"#fff1f2",color:"#9f1239"}}><AlertTriangle size={20}/><div><strong>TESTMODUS – keine echten Geschäftsvorfälle</strong><br/>Alle Vorgänge in diesem Bereich sind löschbar. Sie verwenden ausschließlich einen Musterkunden und eigene TEST-Nummern. Echte Kunden, Aufträge, Rechnungen, Zahlungen und Buchhaltung bleiben unverändert.</div></div>
+  <div className="hint" style={{borderColor:"#ed273a",background:"#fff1f2",color:"#9f1239"}}><AlertTriangle size={20}/><div><strong>TESTMODUS – keine echten Geschäftsvorfälle</strong><br/>Alle Vorgänge in diesem Bereich sind löschbar. Sie verwenden ausschließlich einen Musterkunden und eigene TEST-Nummern. Echte Kunden, Aufträge, Rechnungen, Zahlungen und Buchhaltung bleiben unverändert. Test-E-Mails werden tatsächlich verschickt.</div></div>
   {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
+  <MailSetup/>
   <div className="panel"><div className="panel-title"><h3>Neuer Test-Serviceauftrag</h3></div><form onSubmit={createOrder}>
    <fieldset disabled={busy||loading} style={{border:0,padding:0,margin:0}}><div className="form-grid">
     <label className="field"><span>Kunde</span><input readOnly value="KERNGAS Testkunde"/></label>
@@ -72,5 +74,6 @@ export function TestMode({onBack,SignatureControl}:{onBack:()=>void;SignatureCon
     {invoice.status==="issued"&&testBalance(invoice)>0&&<form onSubmit={payment} style={{marginTop:20}}><h3>Testzahlung simulieren</h3><div className="form-grid"><label className="field"><span>Betrag (€)</span><input type="number" required min=".01" max={testBalance(invoice)/100} step=".01" value={payAmount} onChange={e=>setPayAmount(e.target.value)}/></label><label className="field"><span>Zahlungsart</span><select value={payMethod} onChange={e=>setPayMethod(e.target.value as typeof payMethod)}><option value="bank">Überweisung</option><option value="cash">Bar</option><option value="card">Karte</option></select></label></div><button className="btn primary full" type="submit" disabled={busy}>Testzahlung speichern</button></form>}
    </>}
   </div>}
+  {selected&&<MailSetup key={selected.id+":"+selected.data.invoiceVersion+":"+!!invoice} testCase={{id:selected.id,orderLabel:testOrderNumber(selected.id),invoiceLabel:invoice?testInvoiceNumber(selected.id,selected.data.invoiceVersion):undefined}}/>}
  </>;
 }
