@@ -4,6 +4,7 @@ import {eq,desc} from "drizzle-orm";
 import {db} from "./db";
 import {customers,orders,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,contracts,devices,auditEvents,attachments} from "../shared/schema";
 import {makeInvoicePdf,sendPdf} from "./pdf";
+import {mayDeleteDraft,validServiceDate,invoiceServiceInfo} from "../shared/document-guards";
 import {PDFDocument} from "pdf-lib";
 import {buildAccounting,parsePeriod,type Period} from "./accounting-report";
 import {makeAccountingPdf,type ReportSection,type DocumentResult} from "./accounting-pdf";
@@ -12,7 +13,8 @@ type H=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
 const wrap=(f:H)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(f(req,res,next)).catch(next);};
 const id=(s:string)=>{const n=Number(s);if(!Number.isSafeInteger(n)||n<1)throw new Error("Ungueltige ID");return n;};
 const today=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"});
-const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const date=z.string().refine(validServiceDate,{message:"Ungültiges Datum"});
+const serviceDateSchema=date.refine(d=>d<=today(),{message:"Leistungsdatum darf nicht in der Zukunft liegen"});
 const euro=(n:number)=>(n/100).toFixed(2);
 const safeJson=(s:string|null)=>{try{return JSON.parse(s||"{}")}catch{return {}}};
 const settingSchema=z.object({
@@ -24,7 +26,7 @@ const settingSchema=z.object({
 const defaults={companyName:"KERNGAS Gasgeraeteservice",address:"",phone:"",email:"",website:"kerngas.at",iban:"",bic:"",uid:"",taxMode:"unset" as const,invoicePrefix:"KG",footer:""};
 const draftSchema=z.object({
  customerId:z.coerce.number().int().positive(),orderId:z.coerce.number().int().positive(),
- notes:z.string().max(2000).optional(),
+ notes:z.string().max(2000).optional(),serviceDate:serviceDateSchema,
  method:z.enum(["cash","card","bank","open"]).default("open"),
  items:z.array(z.object({description:z.string().trim().min(2).max(700),
  quantity:z.number().positive().max(9999),unitPrice:z.number().min(0).max(1e7)}).strict()).min(1).max(80)
@@ -65,16 +67,21 @@ export function registerBilling(app:Express){
  app.put("/api/settings",wrap(async(req,res)=>{const parsed=settingSchema.safeParse(req.body);if(!parsed.success)return res.status(400).json({message:"Ungültige Firmeneinstellungen: "+parsed.error.issues.map(x=>x.path.join(".")+": "+x.message).join("; ")});const p=parsed.data;const row=await db.transaction(async tx=>{const [saved]=await tx.insert(settings).values({id:1,...p}).onConflictDoUpdate({target:settings.id,set:p}).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"settings",entityId:1,action:"updated",summary:""});return saved;});res.json(row);}));
 
  app.delete("/api/invoices/:id/test",wrap(async(req,res)=>{
- if(req.body?.confirmation!=="TESTRECHNUNG")return res.status(400).json({message:"Bestätigung erforderlich."});
+ if(!["ENTWURF","TESTRECHNUNG"].includes(req.body?.confirmation))return res.status(400).json({message:"Bestätigung erforderlich."});
  const n=id(req.params.id);const removed=await db.transaction(async tx=>{
- const [inv]=await tx.select().from(invoices).where(eq(invoices.id,n)).for("update");if(!inv)return false;
- await tx.delete(payments).where(eq(payments.invoiceId,n));await tx.delete(invoiceItems).where(eq(invoiceItems.invoiceId,n));await tx.delete(invoices).where(eq(invoices.id,n));
- await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:n,action:"test_deleted",summary:inv.number||""});return true;
- });if(!removed)return res.status(404).json({message:"Rechnung nicht gefunden"});return res.json({ok:true});
+  const [inv]=await tx.select().from(invoices).where(eq(invoices.id,n)).for("update");if(!inv)return "missing";
+  const ps=await tx.select().from(payments).where(eq(payments.invoiceId,n));
+  const docs=await tx.select().from(attachments).where(eq(attachments.relatedId,n));
+  if(!mayDeleteDraft(inv,ps.length>0,docs.some(a=>a.relatedType==="invoice")))return "protected";
+  await tx.delete(invoiceItems).where(eq(invoiceItems.invoiceId,n));await tx.delete(invoices).where(eq(invoices.id,n));
+  await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:n,action:"draft_deleted",summary:"Nicht ausgestellter Entwurf"});return "deleted";
+  });if(removed==="missing")return res.status(404).json({message:"Rechnung nicht gefunden"});
+  if(removed==="protected")return res.status(409).json({message:"Nur nicht ausgestellte Entwürfe ohne Zahlungen und Dokumente können gelöscht werden."});
+  return res.json({ok:true});
  }));
  app.get("/api/invoices",wrap(async(_req,res)=>res.json(await loadInvoices())));
  app.post("/api/invoices",wrap(async(req,res)=>{
-  const p=draftSchema.parse(req.body);
+  const parsed=draftSchema.safeParse(req.body);if(!parsed.success)return res.status(400).json({message:"Bitte Rechnungsdaten prüfen: "+parsed.error.issues.map(x=>x.path.join(".")+": "+x.message).join("; ")});const p=parsed.data;
   const [customer]=await db.select().from(customers).where(eq(customers.id,p.customerId));if(!customer)return res.status(404).json({message:"Kunde nicht gefunden"});
   if(p.orderId){const [o]=await db.select().from(orders).where(eq(orders.id,p.orderId));if(!o||o.customerId!==p.customerId)return res.status(400).json({message:"Auftrag gehoert nicht zum Kunden"});}
   const [setting]=await db.select().from(settings).where(eq(settings.id,1));
@@ -88,7 +95,7 @@ export function registerBilling(app:Express){
   const taxMode=setting?.taxMode||"unset";
   const initialVatCents=taxMode==="regular"?Math.round(initialNetCents*.2):0;
   if(!setting||!["regular","small_business"].includes(setting.taxMode)||!setting.address.trim())return res.status(400).json({message:"Bitte zuerst Firmenadresse und Steuerregelung in den Einstellungen speichern."});
-  const issued=today(),method=p.method;
+  const issued=today(),method=p.method,serviceDate=p.serviceDate;
   const invoice=await db.transaction(async tx=>{
    const [created]=await tx.insert(invoices).values({customerId:p.customerId,orderId:p.orderId||null,notes:p.notes||"",
     taxMode,netCents:initialNetCents,vatCents:initialVatCents,grossCents:initialNetCents+initialVatCents}).returning();
@@ -102,7 +109,11 @@ export function registerBilling(app:Express){
    const netCents=items.reduce((s,i)=>s+i.totalCents,0);
    const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
    let number:string|undefined;
-   if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");if(order?.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
+    let orderNumber:string|undefined;
+    if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");
+     if(!order||order.customerId!==inv.customerId||order.status==="cancelled")throw new Error("Auftrag nicht verfügbar oder storniert");
+     orderNumber=order.number||"A-"+order.id;
+     if(order.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
    if(!number){const year=Number(issued.slice(0,4));
    await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
    const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
@@ -110,19 +121,20 @@ export function registerBilling(app:Express){
    await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
    number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");}
    const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
-   const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
+   const snapshot={serviceDate,orderNumber:orderNumber||"",name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
    const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
    const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
     taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
     customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
-   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
+   await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:saved.id,action:"issued",summary:saved.number||""});
+    if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
    return saved;
   });
-  await audit(req,"invoice",invoice.id,"issued",invoice.number||"");res.status(201).json(invoice);
+  res.status(201).json(invoice);
  }));
  app.post("/api/invoices/:id/issue",wrap(async(req,res)=>{
   const invoiceId=id(req.params.id),issued=today();
-  const method=z.enum(["cash","card","bank","open"]).default("open").parse(req.body?.method);
+  const parsed=z.object({method:z.enum(["cash","card","bank","open"]).default("open"),serviceDate:serviceDateSchema}).safeParse(req.body);if(!parsed.success)return res.status(400).json({message:"Bitte ein gültiges Leistungsdatum und Zahlungsstatus angeben."});const {method,serviceDate}=parsed.data;
   const result=await db.transaction(async tx=>{
    const [inv]=await tx.select().from(invoices).where(eq(invoices.id,invoiceId)).for("update");
    if(!inv)throw new Error("Rechnung nicht gefunden");if(inv.status!=="draft")throw new Error("Nur Entwuerfe koennen ausgestellt werden");
@@ -134,7 +146,11 @@ export function registerBilling(app:Express){
    const netCents=items.reduce((s,i)=>s+i.totalCents,0);
    const vatCents=setting.taxMode==="regular"?Math.round(netCents*.2):0;
    let number:string|undefined;
-   if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");if(order?.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
+    let orderNumber:string|undefined;
+    if(inv.orderId){const [order]=await tx.select().from(orders).where(eq(orders.id,inv.orderId)).for("update");
+     if(!order||order.customerId!==inv.customerId||order.status==="cancelled")throw new Error("Auftrag nicht verfügbar oder storniert");
+     orderNumber=order.number||"A-"+order.id;
+     if(order.number){const [used]=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.number,order.number));if(!used)number=order.number;}}
    if(!number){const year=Number(issued.slice(0,4));
    await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();
    const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");
@@ -142,15 +158,16 @@ export function registerBilling(app:Express){
    await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));
    number=issued.slice(0,4)+issued.slice(8,10)+issued.slice(5,7)+String(next).padStart(5,"0");}
    const customerName=c.kind==="business"&&c.companyName?c.companyName:c.name;
-   const snapshot={name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
+   const snapshot={serviceDate,orderNumber:orderNumber||"",name:customerName,address:[c.name!==customerName?c.name:"",c.street,[c.postalCode,c.city].join(" "),c.stair?"Stiege "+c.stair:"",c.door?"Top "+c.door:""].filter(Boolean).join(", ")};
    const due=new Date(issued+"T12:00:00Z");due.setUTCDate(due.getUTCDate()+14);
    const [saved]=await tx.update(invoices).set({number,status:"issued",issuedOn:issued,dueOn:due.toISOString().slice(0,10),
     taxMode:setting.taxMode,netCents,vatCents,grossCents:netCents+vatCents,
     customerSnapshot:JSON.stringify(snapshot),companySnapshot:JSON.stringify(setting)}).where(eq(invoices.id,inv.id)).returning();
-   if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
+   await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:saved.id,action:"issued",summary:saved.number||""});
+    if(method!=="open"&&saved.grossCents>0){await tx.insert(payments).values({invoiceId:saved.id,amountCents:saved.grossCents,paidOn:issued,method});await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,saved.id));return {...saved,status:"paid"};}
    return saved;
   });
-  await audit(req,"invoice",result.id,"issued",result.number||"");res.json(result);
+  res.json(result);
  }));
  app.get("/api/invoices/:id/pdf",wrap(async(req,res)=>{
   const [i]=await db.select().from(invoices).where(eq(invoices.id,id(req.params.id)));
@@ -160,7 +177,7 @@ export function registerBilling(app:Express){
   const rows=await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,i.id));
   const order=i.orderId?(await db.select().from(orders).where(eq(orders.id,i.orderId)))[0]:null;
   const linkedNumber=order&&!order.number?(await db.select().from(invoices).where(eq(invoices.orderId,order.id))).filter(x=>x.status!=="draft"&&x.number).sort((a,b)=>a.id-b.id)[0]?.number:undefined;
-  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;const paymentRows=await db.select().from(payments).where(eq(payments.invoiceId,i.id));sendPdf(res,await makeInvoicePdf({...printable,orderNumber:order?(order.number||linkedNumber||"A-"+order.id):undefined},rows,c,company,order?.scheduledOn,paymentRows),(printable.number||"Rechnung")+".pdf");
+  const company=i.status==="draft"?(await db.select().from(settings).where(eq(settings.id,1)))[0]:safeJson(i.companySnapshot);const printable=i.status==="draft"?{...i,number:"ENTWURF-"+i.id,customerSnapshot:JSON.stringify({name:c?.name,address:[c?.street,c?.postalCode,c?.city].filter(Boolean).join(" ")}),companySnapshot:JSON.stringify(company||defaults)}:i;const paymentRows=await db.select().from(payments).where(eq(payments.invoiceId,i.id));const service=invoiceServiceInfo(safeJson(printable.customerSnapshot),order?.scheduledOn,order?(order.number||linkedNumber||"A-"+order.id):undefined);sendPdf(res,await makeInvoicePdf({...printable,orderNumber:service.orderNumber},rows,c,company,service.date,paymentRows),(printable.number||"Rechnung")+".pdf");
  }));
  app.get("/api/invoices/:id/items",wrap(async(req,res)=>res.json(await db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId,id(req.params.id))))));
  app.post("/api/invoices/:id/payments",wrap(async(req,res)=>{
@@ -173,9 +190,10 @@ export function registerBilling(app:Express){
    if(p.amountCents>i.grossCents-paid)throw new Error("Zahlung uebersteigt offenen Betrag");
    const [row]=await tx.insert(payments).values({...p,invoiceId}).returning();
    if(paid+p.amountCents===i.grossCents)await tx.update(invoices).set({status:"paid"}).where(eq(invoices.id,invoiceId));
+   await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:invoiceId,action:"payment_added",summary:p.method+" "+euro(p.amountCents)});
    return row;
   });
-  await audit(req,"invoice",invoiceId,"payment_added",p.method+" "+euro(p.amountCents));
+  
   res.status(201).json(result);
  }));
  app.get("/api/payments",wrap(async(_req,res)=>res.json(await db.select().from(payments).orderBy(desc(payments.id)))));
@@ -186,9 +204,9 @@ export function registerBilling(app:Express){
    if(!i||i.status!=="issued")throw new Error("Nur ausgestellte, unbezahlte Rechnungen koennen storniert werden");
    const ps=await tx.select().from(payments).where(eq(payments.invoiceId,invoiceId));
    if(ps.length)throw new Error("Rechnung hat Zahlungen. Erst Korrektur/Gutschrift klaeren");
-   const [r]=await tx.update(invoices).set({status:"void"}).where(eq(invoices.id,invoiceId)).returning();return r;
+   const [r]=await tx.update(invoices).set({status:"void"}).where(eq(invoices.id,invoiceId)).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"invoice",entityId:invoiceId,action:"voided",summary:r.number||""});return r;
   });
-  await audit(req,"invoice",invoiceId,"voided",result.number||"");res.json(result);
+  res.json(result);
  }));
 
  app.get("/api/expenses",wrap(async(_req,res)=>res.json(await db.select().from(expenses).orderBy(desc(expenses.id)))));
@@ -241,7 +259,7 @@ export function registerBilling(app:Express){
   const customerMap=new Map(allCustomers.map(c=>[c.id,c])),orderMap=new Map(allOrders.map(o=>[o.id,o])),invoiceMap=new Map(inv.map(i=>[i.id,i]));
   for(const row of report.invoiceRows){
    const i=invoiceMap.get(row.id)!;const o=i.orderId?orderMap.get(i.orderId):undefined;
-   try{await append(await makeInvoicePdf({...i,orderNumber:o?.number||undefined},allItems.filter(x=>x.invoiceId===i.id),customerMap.get(i.customerId),safeJson(i.companySnapshot),o?.scheduledOn,ps.filter(p=>p.invoiceId===i.id)));log.push({label:row.number,status:"Rechnungs-PDF angefügt"});}
+   try{const service=invoiceServiceInfo(safeJson(i.customerSnapshot),o?.scheduledOn,o?(o.number||"A-"+o.id):undefined);await append(await makeInvoicePdf({...i,orderNumber:service.orderNumber},allItems.filter(x=>x.invoiceId===i.id),customerMap.get(i.customerId),safeJson(i.companySnapshot),service.date,ps.filter(p=>p.invoiceId===i.id)));log.push({label:row.number,status:"Rechnungs-PDF angefügt"});}
    catch{log.push({label:row.number,status:"Rechnungs-PDF konnte nicht angefügt werden; einzeln herunterladen."});}
   }
   for(const d of report.documents){
@@ -265,4 +283,5 @@ export function registerBilling(app:Express){
  }));
  app.get("/api/audit",wrap(async(_req,res)=>res.json((await db.select().from(auditEvents).orderBy(desc(auditEvents.id))).slice(0,100))));
 }
+
 

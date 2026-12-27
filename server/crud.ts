@@ -4,6 +4,7 @@ import {eq,desc} from "drizzle-orm";
 import {db} from "./db";
 import {customers,devices,orders,contracts,auditEvents,invoices,invoiceSequences,attachments} from "../shared/schema";
 import {makeOrderPdf,sendPdf} from "./pdf";
+import {isSigned,signedOrderChangeAllowed} from "../shared/document-guards";
 
 class InputError extends Error {}
 type Handler=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
@@ -56,7 +57,27 @@ export function registerCrud(app:Express){
 
  app.get("/api/orders",wrap(async(_req,res)=>res.json(await db.select().from(orders).orderBy(desc(orders.id)))));
  app.post("/api/orders",wrap(async(req,res)=>{const p=orderSchema.parse(req.body);validateWindow(p);await checkDeviceCustomer(p.customerId,p.deviceId);const row=await db.transaction(async tx=>{const day=new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"}),year=Number(day.slice(0,4));await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");const next=seq.lastValue+1;await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));const number=day.slice(0,4)+day.slice(8,10)+day.slice(5,7)+String(next).padStart(5,"0");const [saved]=await tx.insert(orders).values({...p,number}).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:saved.id,action:"created"});return saved;});res.status(201).json(row);}));
- app.put("/api/orders/:id",wrap(async(req,res)=>{const p=orderSchema.partial().parse(req.body);const current=(await db.select().from(orders).where(eq(orders.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Auftrag nicht gefunden"});validateWindow({...current,...p});await checkDeviceCustomer(p.customerId??current.customerId,p.deviceId===undefined?current.deviceId:p.deviceId);const [row]=await db.update(orders).set(p).where(eq(orders.id,current.id)).returning();await audit(req,"order",row.id,"updated");res.json(row);}));
+ app.put("/api/orders/:id",wrap(async(req,res)=>{
+  const p=orderSchema.partial().parse(req.body),n=id(req.params.id);
+  const saved=await db.transaction(async tx=>{
+   const [current]=await tx.select().from(orders).where(eq(orders.id,n)).for("update");
+   if(!current)return null;
+   if(!signedOrderChangeAllowed(current,p))throw new InputError("Unterschriebener Arbeitsbericht ist geschützt. Änderungen nur als gesonderter Korrekturbericht.");
+   validateWindow({...current,...p});
+   const customerId=p.customerId??current.customerId,deviceId=p.deviceId===undefined?current.deviceId:p.deviceId;
+   if(customerId!==current.customerId||deviceId!==current.deviceId){
+    const linked=await tx.select({id:invoices.id}).from(invoices).where(eq(invoices.orderId,n));
+    if(linked.length)throw new InputError("Kunde und Gerät eines bereits verrechneten Auftrags dürfen nicht geändert werden.");
+   }
+   if(deviceId){const [device]=await tx.select().from(devices).where(eq(devices.id,deviceId));if(!device||device.customerId!==customerId)throw new InputError("Das ausgewählte Gerät gehört nicht zu diesem Kunden.");}
+   if(!Object.keys(p).length)return current;
+   const [row]=await tx.update(orders).set(p).where(eq(orders.id,n)).returning();
+   await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:n,action:!isSigned(current)&&isSigned(row)?"signed":"updated"});
+   return row;
+  });
+  if(!saved)return res.status(404).json({message:"Auftrag nicht gefunden"});
+  res.json(saved);
+ }));
  app.get("/api/orders/:id/pdf",wrap(async(req,res)=>{const [o]=await db.select().from(orders).where(eq(orders.id,id(req.params.id)));if(!o)return res.status(404).json({message:"Auftrag nicht gefunden"});const [c]=await db.select().from(customers).where(eq(customers.id,o.customerId));const d=o.deviceId?(await db.select().from(devices).where(eq(devices.id,o.deviceId)))[0]:null;const linked=(await db.select().from(invoices).where(eq(invoices.orderId,o.id))).filter(i=>i.status!=="draft"&&i.number).sort((a,b)=>a.id-b.id);const number=o.number||linked[0]?.number||"A-"+o.id;sendPdf(res,await makeOrderPdf({...o,reportNumber:number},c,d),"Kerngas-Arbeitsbericht-"+number+".pdf");}));
 
  app.get("/api/contracts",wrap(async(_req,res)=>res.json(await db.select().from(contracts).orderBy(desc(contracts.id)))));
@@ -64,7 +85,7 @@ export function registerCrud(app:Express){
  app.put("/api/contracts/:id",wrap(async(req,res)=>{const p=contractSchema.partial().parse(req.body);const current=(await db.select().from(contracts).where(eq(contracts.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Wartungsvertrag nicht gefunden"});await checkDeviceCustomer(p.customerId??current.customerId,p.deviceId===undefined?current.deviceId:p.deviceId);const [row]=await db.update(contracts).set(p).where(eq(contracts.id,current.id)).returning();await audit(req,"contract",row.id,"updated");res.json(row);}));
  app.delete("/api/customers/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const result=await db.transaction(async tx=>{
  const [customer]=await tx.select().from(customers).where(eq(customers.id,n)).for("update");if(!customer)return false;
- const ds=await tx.select().from(devices).where(eq(devices.customerId,n));const os=await tx.select().from(orders).where(eq(orders.customerId,n));const cs=await tx.select().from(contracts).where(eq(contracts.customerId,n));
+ const ds=await tx.select().from(devices).where(eq(devices.customerId,n));const os=await tx.select().from(orders).where(eq(orders.customerId,n)).for("update");const cs=await tx.select().from(contracts).where(eq(contracts.customerId,n));
  const inv=await tx.select().from(invoices).where(eq(invoices.customerId,n));if(inv.length)throw new InputError("Kunde besitzt Rechnungen. Rechnungsunterlagen müssen erhalten bleiben.");
  const docs=await tx.select().from(attachments);if(docs.some(a=>(a.relatedType==="customer"&&a.relatedId===n)||(a.relatedType==="device"&&ds.some(d=>d.id===a.relatedId))||(a.relatedType==="order"&&os.some(o=>o.id===a.relatedId))||(a.relatedType==="contract"&&cs.some(c=>c.id===a.relatedId))))throw new InputError("Verknüpfte Dokumente müssen zuerst geprüft werden.");
  if(os.some(o=>o.customerSignature||o.technicianSignature))throw new InputError("Unterschriebene Serviceberichte müssen erhalten bleiben.");
@@ -73,7 +94,8 @@ export function registerCrud(app:Express){
  await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"customer",entityId:n,action:"deleted",summary:"Geräte: "+ds.length+", Aufträge: "+os.length+", Verträge: "+cs.length});return true;
  });if(!result)return res.status(404).json({message:"Kunde nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Weitere geschützte Verknüpfungen vorhanden."});throw err;}}));
  app.delete("/api/devices/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="device"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(devices).where(eq(devices.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"device",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
- app.delete("/api/orders/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="order"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(orders).where(eq(orders.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
+ app.delete("/api/orders/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const [current]=await tx.select().from(orders).where(eq(orders.id,n)).for("update");if(!current)return null;if(isSigned(current))throw new InputError("Unterschriebene Arbeitsberichte dürfen nicht gelöscht werden.");const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="order"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(orders).where(eq(orders.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
  app.delete("/api/contracts/:id",wrap(async(req,res)=>{const n=id(req.params.id);try{const removed=await db.transaction(async tx=>{const linked=await tx.select().from(attachments).where(eq(attachments.relatedId,n));if(linked.some(a=>a.relatedType==="contract"))throw new InputError("Zuerst verknüpfte Dokumente prüfen.");const [row]=await tx.delete(contracts).where(eq(contracts.id,n)).returning();if(row)await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"contract",entityId:n,action:"deleted"});return row;});if(!removed)return res.status(404).json({message:"Datensatz nicht gefunden"});return res.json({ok:true});}catch(err:any){if(err.code==="23503"||err.cause?.code==="23503")return res.status(409).json({message:"Datensatz ist mit anderen Einträgen verknüpft und kann nicht gelöscht werden."});throw err;}}));
 }
+
 

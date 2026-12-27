@@ -78,3 +78,11 @@ Backup erstellen und SQL-Migrationsdateien mit Review einsetzen. Nicht unkontrol
 Notprofi24 bleibt unverändert. Dieses Repository verwendet ausschließlich die
 Kerngas-Tabellen sowie eigene Zugangsdaten. Das Panel ist noch **nicht** für die
 rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
+
+
+## Dokumentenschutz (Phase 1)
+- Nur nicht ausgestellte Entwürfe ohne Nummer, Ausstellungsdatum, Zahlungen und verknüpfte Dokumente dürfen gelöscht werden. Ausgestellte und bezahlte Rechnungen bleiben bestehen.
+- Bei neuen Rechnungen wird das tatsächliche Leistungsdatum ausdrücklich erfasst und mit der Auftragsnummer im bestehenden Rechnungs-Snapshot gespeichert. Ältere Rechnungen behalten ihre bisherige PDF-Darstellung, sofern kein Snapshot dieser Angaben vorhanden ist.
+- Sobald ein Arbeitsbericht eine Unterschrift besitzt, sind Inhalt und vorhandene Unterschriften gesperrt. Eine fehlende Unterschrift kann ergänzt und ein offener Auftrag abgeschlossen werden; für Korrekturen einen separaten Bericht anlegen. Signierte Berichte dürfen nicht gelöscht werden. Kunden- und Gerätedaten können derzeit noch unabhängig davon geändert werden; ein unveränderliches Original-PDF-Archiv und Backup-/Restore-Prozess sind weiterhin erforderlich.
+- Hierfür ist keine Schemaänderung erforderlich. Es werden keine bestehenden Rechnungen, Unterschriften oder Nummern umgeschrieben.
+- Mit `npm test` werden die Dokumentenregeln und bestehenden Tests ausgeführt; CI prüft sie vor dem Build.
