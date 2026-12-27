@@ -65,13 +65,32 @@ export function registerTestMode(app:Express){
   if(!row)throw new TestError("Testauftrag nicht gefunden",404);res.json({ok:true});
  }));
  app.get("/api/test-cases/:id/invoice.pdf",wrap(async(req,res)=>{
-  const row=await find(id(req.params.id)),i=invoiceOf(row.data),number=testInvoiceNumber(row.id,row.data.invoiceVersion);
-  const invoice={...i,isTest:true,number,orderNumber:testOrderNumber(row.id),customerSnapshot:{name:testCustomer.name,address:testCustomer.street+", "+testCustomer.postalCode+" "+testCustomer.city}};
-  sendPdf(res,await makeInvoicePdf(invoice,i.items,testCustomer,i.companySnapshot,row.data.order.serviceDate,i.payments),number+".pdf",req.query.preview==="1");
+  const row=await find(id(req.params.id)),file=await testInvoiceFile(row);
+  sendPdf(res,file.content,file.filename,req.query.preview==="1");
  }));
  app.get("/api/test-cases/:id/order.pdf",wrap(async(req,res)=>{
-  const row=await find(id(req.params.id)),o=row.data.order,number=testOrderNumber(row.id);
-  const order={...o,isTest:true,reportNumber:number,scheduledOn:o.serviceDate,status:"done",technician:"Testtechniker",materialNotes:"Nur Testdaten – kein tatsächlicher Serviceeinsatz."};
-  sendPdf(res,await makeOrderPdf(order,testCustomer,{manufacturer:o.device}),number+".pdf",req.query.preview==="1");
+  const row=await find(id(req.params.id)),file=await testOrderFile(row);
+  sendPdf(res,file.content,file.filename,req.query.preview==="1");
  }));
+}
+type TestRow=Awaited<ReturnType<typeof find>>;
+async function testInvoiceFile(row:TestRow){
+ const i=invoiceOf(row.data),number=testInvoiceNumber(row.id,row.data.invoiceVersion);
+ const invoice={...i,isTest:true,number,orderNumber:testOrderNumber(row.id),customerSnapshot:{name:testCustomer.name,address:testCustomer.street+", "+testCustomer.postalCode+" "+testCustomer.city}};
+ return {filename:number+".pdf",content:Buffer.from(await makeInvoicePdf(invoice,i.items,testCustomer,i.companySnapshot,row.data.order.serviceDate,i.payments))};
+}
+async function testOrderFile(row:TestRow){
+ const o=row.data.order,number=testOrderNumber(row.id);
+ const order={...o,isTest:true,reportNumber:number,scheduledOn:o.serviceDate,status:"done",technician:"Testtechniker",materialNotes:"Nur Testdaten – kein tatsächlicher Serviceeinsatz."};
+ return {filename:number+".pdf",content:Buffer.from(await makeOrderPdf(order,testCustomer,{manufacturer:o.device}))};
+}
+// The email route may look up only the isolated test table; the same marked PDFs as downloads.
+export async function loadTestMailDocuments(selection:{caseId:number;order:boolean;invoice:boolean}){
+ await ensureTestTable();
+ const [row]=await db.select().from(testCases).where(eq(testCases.id,selection.caseId));
+ if(!row||(selection.invoice&&!row.data.invoice))return null;
+ const files=[];
+ if(selection.order)files.push(await testOrderFile(row));
+ if(selection.invoice)files.push(await testInvoiceFile(row));
+ return files;
 }
