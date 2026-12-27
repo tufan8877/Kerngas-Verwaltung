@@ -50,7 +50,17 @@ export function MailHistory({customerId,version}:{customerId:number;version:numb
  </section>;
 }
 export function MailSetup(){
- const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState("");
+ const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false);
+ const lock=useRef(false);
  useEffect(()=>{call<Status>("status").then(setStatus).catch(e=>setError(e.message));},[]);
- return <div className="panel"><h3><Mail size={18}/> E-Mail-Versand</h3>{error?<p className="error">{error}</p>:status?.configured?<p>Konfiguriert: {status.from} ({status.provider==="smtp"?"SMTP":"Brevo HTTPS"}). Verbindung wird erst beim Versand geprüft.</p>:<p className="subtle">Noch nicht eingerichtet. Zugangsdaten ausschließlich bei Render unter Environment hinterlegen. SMTP: MAIL_PROVIDER, MAIL_FROM, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD. Alternativ: MAIL_PROVIDER=brevo, MAIL_FROM, BREVO_API_KEY.</p>}</div>;
+ function sendTest(){
+  if(lock.current||!status?.configured||!confirmed)return;
+  lock.current=true;setBusy(true);setError("");setNotice("");setConfirmed(false);
+  void call<{message:string}>("test",{confirmed:true}).then(r=>setNotice(r.message)).catch(e=>setError(e.message)).finally(()=>{lock.current=false;setBusy(false);});
+ }
+ return <div className="panel"><h3><Mail size={18}/> E-Mail-Versand</h3>
+  {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
+  {status?.configured?<><p>Konfiguriert: {status.from} ({status.provider==="smtp"?"SMTP":"Brevo HTTPS"}).</p><p className="subtle">Die Test-E-Mail mit einem gekennzeichneten Muster-PDF geht ausschließlich an deine Firmenadresse. Keine Kunden-, Rechnungs- oder Buchhaltungsdaten werden verändert.</p>
+   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Testversand an {status.from} bestätigen</label>
+   <button type="button" className="btn primary" disabled={busy||!confirmed} onClick={sendTest}><Send size={17}/> {busy?"Test-E-Mail wird versendet …":"Test-E-Mail senden"}</button></>:status?<p className="subtle">Noch nicht eingerichtet. Zugangsdaten ausschließlich bei Render unter Environment hinterlegen. SMTP: MAIL_PROVIDER, MAIL_FROM, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD. Alternativ: MAIL_PROVIDER=brevo, MAIL_FROM, BREVO_API_KEY.</p>:!error?<p className="subtle">Versandkonfiguration wird geprüft …</p>:null}</div>;
 }
