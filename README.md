@@ -132,3 +132,38 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
   Server auf einem verschlüsselten Medium aufbewahren. Automatische externe
   Sicherungen, unveränderliches PDF-Archiv und Wiederherstellungstest auf einer
   separaten Datenbank bleiben weitere Schritte.
+
+## E-Mail-Versand (Phase 3)
+- Unter Rechnungen, Serviceaufträgen und in der Kundenakte stehen E-Mail-Buttons
+  zur Verfügung. PDF-Rechnung und der zugehörige Arbeitsbericht können einzeln
+  oder zusammen versendet werden. Zahlungserinnerungen nur zu überfälligen,
+  offenen Rechnungen; Wartungserinnerungen nur zu aktiven Verträgen. Alles wird
+  manuell bestätigt, keine automatischen Nachrichten.
+- Empfänger ist die aktuell gespeicherte Kunden-E-Mail. Betreff und Nachricht
+  sind bearbeitbar. Testdaten, Entwürfe und fremde Dokumente sind serverseitig
+  ausgeschlossen. Versandversuche werden im vorhandenen Änderungsprotokoll
+  gespeichert (in Kundenakte sichtbar, in verschlüsselter Sicherung enthalten).
+- Status „Vom Versanddienst angenommen“ bedeutet nicht zugestellt/gelesen.
+  Bei Verbindungsfehlern ist die Zustellung unklar. Keine automatische
+  Wiederholung; Anbieter prüfen und erneuten Versand ausdrücklich bestätigen.
+  Ein unterbrochener Pending-Versand sperrt identische Wiederholungen fünf
+  Minuten; danach ist eine ausdrückliche Bestätigung nötig.
+- Einrichtung ausschließlich als Render-Environment-Variablen (keine Secrets
+  im Repository). Erst nach Konfiguration funktioniert das Senden:
+  **World4You SMTP** (kostenpflichtiger Render-Webservice erforderlich):
+  `MAIL_PROVIDER=smtp`, `MAIL_FROM=office@kerngas.at` (tatsächliche Adresse),
+  `SMTP_HOST=smtp.world4you.com`, `SMTP_PORT=587`,
+  `SMTP_USER` = vollständige Postfachadresse, `SMTP_PASSWORD` = Postfachpasswort.
+  TLS wird erzwungen. Render Free blockiert SMTP 465/587.
+  **Alternative Brevo HTTPS** (auch für Render Free): `MAIL_PROVIDER=brevo`,
+  `MAIL_FROM` = verifizierte Firmenadresse, `BREVO_API_KEY` = API-Schlüssel.
+  Dazu ein Brevo-Konto, verifizierter Absender und authentifizierte Domain
+  einrichten; vor Produktivbetrieb Datenschutz/AV-Vertrag und Kosten prüfen.
+  Eingehende Antworten gehen an das eigene Firmenpostfach.
+  Die Zustellbarkeit wird nicht garantiert; SPF/DKIM/DMARC des gewählten
+  Anbieters prüfen. Test zuerst mit einem eigenen Testkunden und eigener
+  E-Mail-Adresse, nicht mit echten Kundendaten.
+- Links: https://render.com/docs/outbound-connections ,
+  https://developers.brevo.com/reference/send-transac-email .
+- Kein Schema-Push erforderlich. Die Tests simulieren den HTTPS-Anbieter,
+  sie versenden keine echte E-Mail. Live-Konfiguration und Versandtest stehen aus.

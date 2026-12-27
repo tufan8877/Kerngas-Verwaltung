@@ -1,0 +1,56 @@
+import {useEffect,useRef,useState,type FormEvent} from "react";
+import {Mail,Send,AlertTriangle,RefreshCw} from "lucide-react";
+type Kind="documents"|"payment_reminder"|"maintenance_reminder";
+export type MailContext={customerId:number;customerName:string;recipient:string;kind:Kind;invoiceChoices:{id:number;label:string}[];order?:{id:number;label:string};invoiceId?:number;orderId?:number;contractId?:number;contractLabel?:string;due?:string;balance?:string};
+type Status={configured:boolean;provider:string|null;from:string|null};
+type Log={id:number;createdAt:string;status:string;recipient:string;subject:string;kind:string;documents:string[]};
+async function call<T>(path:string,body?:unknown):Promise<T>{
+ const r=await fetch("/api/mail/"+path,{credentials:"same-origin",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||"E-Mail-Funktion nicht verfügbar.");return d;
+}
+export function MailComposer({context:c,onSent}:{context:MailContext;onSent:()=>void}){
+ const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[sent,setSent]=useState(false);
+ const [invoiceId,setInvoiceId]=useState<number|undefined>(c.invoiceId),[report,setReport]=useState(!!c.orderId),[resend,setResend]=useState(false),[confirmed,setConfirmed]=useState(false);
+ const [subject,setSubject]=useState(c.kind==="payment_reminder"?"KERNGAS – Zahlungserinnerung "+(c.invoiceChoices[0]?.label||""):c.kind==="maintenance_reminder"?"KERNGAS – Wartungserinnerung":"KERNGAS – Ihre Serviceunterlagen");
+ const [body,setBody]=useState("Guten Tag "+c.customerName+",\n\n"+(c.kind==="payment_reminder"?"zu Ihrer Rechnung "+(c.invoiceChoices[0]?.label||"")+" ist noch ein Betrag von "+(c.balance||"")+" offen. Die Zahlung war am "+(c.due||"")+" fällig. Bitte prüfen Sie den Zahlungseingang. Falls Sie bereits bezahlt haben, betrachten Sie diese Nachricht bitte als gegenstandslos.":c.kind==="maintenance_reminder"?"die nächste Wartung laut Ihrem Wartungsvertrag "+(c.contractLabel||"")+" ist am "+(c.due||"")+" vorgesehen. Bitte kontaktieren Sie uns für eine Terminvereinbarung.":"anbei erhalten Sie die Unterlagen zu Ihrem Serviceeinsatz.")+"\n\nMit freundlichen Grüßen\nKERNGAS Gasgeräteservice");
+ const lock=useRef(false);
+ useEffect(()=>{call<Status>("status").then(setStatus).catch(e=>setError(e.message));},[]);
+ function send(e:FormEvent){e.preventDefault();if(lock.current||!status?.configured||!confirmed||sent)return;
+  lock.current=true;setBusy(true);setError("");setNotice("");
+  void call<{message:string}>("send",{customerId:c.customerId,recipient:c.recipient.trim(),kind:c.kind,invoiceId,orderId:c.kind==="documents"&&report?c.order?.id:undefined,contractId:c.contractId,subject,body,requestId:crypto.randomUUID(),resend,confirmed:true})
+   .then(r=>{setSent(true);setNotice(r.message+" Die Zustellung ins Kundenpostfach ist damit noch nicht bestätigt.");onSent();})
+   .catch(e=>{setError(e.message);setConfirmed(false);onSent();}).finally(()=>{lock.current=false;setBusy(false);});
+ }
+ const missing=!c.recipient;
+ return <form onSubmit={send}><fieldset disabled={busy||sent} style={{border:0,padding:0,margin:0}}>
+  {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
+  {status&&!status.configured&&<div className="hint"><AlertTriangle size={18}/> E-Mail-Versand noch nicht eingerichtet. SMTP oder Brevo in den Render-Umgebungsvariablen konfigurieren.</div>}
+  {missing&&<div className="hint"><AlertTriangle size={18}/> Keine E-Mail-Adresse hinterlegt. Bitte zuerst die Kundenakte bearbeiten.</div>}
+  <div className="form-grid"><label className="field"><span>Absender</span><input readOnly value={status?.from||"Noch nicht eingerichtet"}/></label>
+   <label className="field"><span>Empfänger (Kundenakte)</span><input type="email" readOnly value={c.recipient} placeholder="Keine E-Mail-Adresse"/></label>
+   <label className="field wide"><span>Betreff *</span><input required maxLength={180} value={subject} onChange={e=>{setSubject(e.target.value);setConfirmed(false);}}/></label>
+   <label className="field wide"><span>Nachricht *</span><textarea rows={9} required maxLength={10000} value={body} onChange={e=>{setBody(e.target.value);setConfirmed(false);}}/></label>
+  </div>
+  {c.kind==="documents"&&<><h3>PDF-Anhänge</h3>{c.invoiceChoices.length>0&&<label className="field"><span>Rechnung</span><select value={invoiceId||""} onChange={e=>{setInvoiceId(e.target.value?Number(e.target.value):undefined);setConfirmed(false);}}><option value="">Keine Rechnung</option>{c.invoiceChoices.map(i=><option key={i.id} value={i.id}>{i.label}</option>)}</select></label>}
+  {c.order&&<label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={report} onChange={e=>{setReport(e.target.checked);setConfirmed(false);}}/> Arbeitsbericht {c.order.label} anhängen</label>}</>}
+  {c.kind==="payment_reminder"&&<p>PDF-Anhang: Rechnung {c.invoiceChoices[0]?.label}</p>}
+  <div className="hint">Nur echte, gespeicherte Dokumente werden als PDF versendet. Es wird keine Zahlung gebucht und keine Rechnung geändert.</div>
+  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={resend} onChange={e=>{setResend(e.target.checked);setConfirmed(false);}}/> Erneuten Versand ausdrücklich erlauben (Versandverlauf bzw. Anbieter vorher prüfen)</label>
+  <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Empfänger, Nachricht und Anhänge geprüft – Versand bestätigen.</label>
+  <button type="submit" className="btn primary full" disabled={busy||sent||!status?.configured||missing||!confirmed||(c.kind==="documents"&&!invoiceId&&!report)}><Send size={17}/> {busy?"E-Mail wird versendet …":sent?"Vom Versanddienst angenommen":"E-Mail versenden"}</button>
+ </fieldset></form>;
+}
+export function MailHistory({customerId,version}:{customerId:number;version:number}){
+ const [rows,setRows]=useState<Log[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState("");
+ const reload=()=>{setLoading(true);setError("");call<Log[]>("history/"+customerId).then(setRows).catch(e=>setError(e.message)).finally(()=>setLoading(false));};
+ useEffect(()=>{reload();},[customerId,version]);
+ const labels:Record<string,string>={pending:"Versand offen / unklar",sent:"Vom Versanddienst angenommen",failed:"Fehlgeschlagen",unknown:"Nicht bestätigt"};
+ return <section className="panel"><div className="panel-title"><h3><Mail size={18}/> E-Mail-Versandverlauf</h3><button className="mini" onClick={reload}><RefreshCw size={15}/> Aktualisieren</button></div>
+ {error&&<div className="error">{error}</div>}{loading?<p>Versandverlauf wird geladen …</p>:!rows.length?<p className="subtle">Noch keine E-Mails aus der Verwaltung versendet.</p>:rows.map(r=><div className="listline" key={r.id}><div><strong>{r.subject}</strong><small>{new Date(r.createdAt).toLocaleString("de-AT",{timeZone:"Europe/Vienna"})} · {r.recipient}</small><small>{r.documents.join(" · ")}</small></div><strong>{labels[r.status]||r.status}</strong></div>)}
+ </section>;
+}
+export function MailSetup(){
+ const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState("");
+ useEffect(()=>{call<Status>("status").then(setStatus).catch(e=>setError(e.message));},[]);
+ return <div className="panel"><h3><Mail size={18}/> E-Mail-Versand</h3>{error?<p className="error">{error}</p>:status?.configured?<p>Konfiguriert: {status.from} ({status.provider==="smtp"?"SMTP":"Brevo HTTPS"}). Verbindung wird erst beim Versand geprüft.</p>:<p className="subtle">Noch nicht eingerichtet. Zugangsdaten ausschließlich bei Render unter Environment hinterlegen. SMTP: MAIL_PROVIDER, MAIL_FROM, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD. Alternativ: MAIL_PROVIDER=brevo, MAIL_FROM, BREVO_API_KEY.</p>}</div>;
+}
