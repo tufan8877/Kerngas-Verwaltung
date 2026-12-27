@@ -86,3 +86,16 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
 - Sobald ein Arbeitsbericht eine Unterschrift besitzt, sind Inhalt und vorhandene Unterschriften gesperrt. Eine fehlende Unterschrift kann ergänzt und ein offener Auftrag abgeschlossen werden; für Korrekturen einen separaten Bericht anlegen. Signierte Berichte dürfen nicht gelöscht werden. Kunden- und Gerätedaten können derzeit noch unabhängig davon geändert werden; ein unveränderliches Original-PDF-Archiv und Backup-/Restore-Prozess sind weiterhin erforderlich.
 - Hierfür ist keine Schemaänderung erforderlich. Es werden keine bestehenden Rechnungen, Unterschriften oder Nummern umgeschrieben.
 - Mit `npm test` werden die Dokumentenregeln und bestehenden Tests ausgeführt; CI prüft sie vor dem Build.
+
+## Separater Testmodus
+- In der Navigation und in der Rechnungs-/Auftragsübersicht erreichbar.
+- Testaufträge mit Musterkunde, optionalen fiktiven Unterschriften und Arbeitsbericht
+  sowie Testrechnungen, Teilzahlungen, Storno und Löschen stehen bereit.
+- Die TEST-Nummern und die Daten liegen ausschließlich in der separaten Tabelle
+  `kg_test_cases`. Diese wird beim ersten Zugriff mit RLS angelegt (DB-Rolle benötigt
+  CREATE-/ALTER-Rechte). Kein Schema-Push und keine Änderung bestehender Datensätze
+  erforderlich.
+- Test-PDFs sind gekennzeichnet und verwenden ungültige Musterbankdaten. Testvorgänge
+  werden weder in die echte Rechnungsnummernfolge noch in Buchhaltung oder Kalender
+  übernommen. Es handelt sich um eine Simulation, nicht um einen Test sämtlicher
+  Produktionsabläufe. Bestehende echte Aufträge und Rechnungen sind nicht umklassifiziert.

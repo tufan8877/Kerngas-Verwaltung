@@ -16,8 +16,10 @@ async function base(){
 export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_company:any,serviceDate?:string|null,paymentRows:{method:string;amountCents:number}[]=[]){
  const {pdf,font,bold,drawLogo}=await base();
  let p=pdf.getPages()[0];
- txt(p,invoice.status==="draft"?"ENTWURF - KEINE RECHNUNG":"RECHNUNG",32,769,bold,22);
+ const isTest=invoice.isTest===true;
+ txt(p,isTest?"TESTRECHNUNG":invoice.status==="draft"?"ENTWURF - KEINE RECHNUNG":"RECHNUNG",32,769,bold,22);
  if(invoice.status==="void")txt(p,"STORNIERT",370,770,bold,19,red);
+ if(isTest)txt(p,"NICHT BEZAHLEN",344,787,bold,12,red);
  txt(p,"Rechnungsnummer: "+invoice.number,32,742,bold,11);
  txt(p,"Rechnungsdatum: "+(invoice.issuedOn||""),32,722,font);
  const methods=Array.from(new Set(paymentRows.map(x=>x.method)));
@@ -28,7 +30,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  if(invoice.status==="issued"&&invoice.dueOn){txt(p,"Fällig am: "+invoice.dueOn,32,detailY,font);detailY-=18;}
  if(serviceDate){txt(p,"Leistungsdatum: "+serviceDate,32,detailY,font);detailY-=18;}
  if(invoice.orderNumber){txt(p,"Serviceauftragsnummer: "+invoice.orderNumber,32,detailY,font);detailY-=18;}
- const clientNumber=customerNumber({id:invoice.customerId??customer?.id});
+ const clientNumber=isTest?"TEST-KUNDE":customerNumber({id:invoice.customerId??customer?.id});
  if(clientNumber){txt(p,"Kundennummer: "+clientNumber,32,detailY,font);detailY-=18;}
  const snap=readSnapshot(invoice.customerSnapshot);
  txt(p,"Rechnung an",32,detailY-3,bold,11);
@@ -60,7 +62,8 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  const addContinuation=()=>{
   p=pdf.addPage([595,842]);
   drawLogo(p);
-  txt(p,"Rechnung "+invoice.number,32,773,bold,12);
+  txt(p,(isTest?"TESTRECHNUNG ":"Rechnung ")+invoice.number,32,773,bold,12);
+  if(isTest)txt(p,"NICHT BEZAHLEN",344,787,bold,12,red);
   drawTableHeader(p,737);return 706;
  };
  let rowY=Math.min(y-28,cy-28,550);
@@ -95,7 +98,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  };
  if(cs.iban){
   if(invoice.taxMode==="small_business")addPaymentText("Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",font,10,22);
-  addPaymentText("Bitte bei Überweisungen die Kundennummer, Serviceauftragsnummer oder Rechnungsnummer als Zahlungsreferenz angeben.",font,11,17);
+  addPaymentText(isTest?"Nur Testdaten – keine Überweisung veranlassen. Bankdaten sind ungültige Musterwerte.":"Bitte bei Überweisungen die Kundennummer, Serviceauftragsnummer oder Rechnungsnummer als Zahlungsreferenz angeben.",font,11,17);
   addPaymentText("IBAN: "+cs.iban+(cs.bic?"  BIC: "+cs.bic:""),bold,12,18);
  }
  const paymentHeight=paymentLines.slice(0,-1).reduce((sum,line)=>sum+line.advance,0);
@@ -113,7 +116,7 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
  }else if(invoice.taxMode==="small_business")txt(p,"Umsatzsteuerbefreit gemäß Kleinunternehmerregelung (§ 6 Abs. 1 Z 27 UStG).",32,105,font,8);
  if(cs.footer)lines(cs.footer,96).slice(0,2).forEach((line,i)=>txt(p,line,32,64-i*12,font,8,grey));
  pdf.getPages().forEach((page,i)=>{
-  txt(page,"KERNGAS | Verwaltungsbeleg",32,26,font,8,grey);
+  txt(page,isTest?"TESTRECHNUNG – KEIN ZAHLUNGSBELEG":"KERNGAS | Verwaltungsbeleg",32,26,isTest?bold:font,isTest?10:8,isTest?red:grey);
   txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey);
  });
  return pdf.save();
@@ -121,11 +124,12 @@ export async function makeInvoicePdf(invoice:any,items:any[],customer:any,_compa
 export async function makeOrderPdf(order:any,customer:any,device:any){
  const {pdf,p:initial,font,bold,drawLogo}=await base();
  let p=initial,y=770;
+ const isTest=order.isTest===true;
  const reportNumber=String(order.reportNumber||"A-"+order.id);
  const page=()=>{
   p=pdf.addPage([595,842]);
   drawLogo(p);
-  txt(p,"ARBEITSBERICHT - "+reportNumber,32,770,bold,12);
+  txt(p,(isTest?"TEST-ARBEITSBERICHT - ":"ARBEITSBERICHT - ")+reportNumber,32,770,bold,12);
   y=744;
  };
  // Wrap individual input lines by their actual width, never flatten whole paragraphs.
@@ -144,8 +148,8 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
   if(current)out.push(current);
   return out.length?out:[""];
  };
- txt(p,"ARBEITSBERICHT",32,y,bold,21);y-=33;
- const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kundennummer",customerNumber({id:order.customerId??customer?.id})||"-"],["Kunde",[customer?.companyName,customer?.name].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" / ")],["Adresse",customer?customerAddress(customer):"-"],["Telefon",customer?.phone],["E-Mail",customer?.email],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
+ txt(p,isTest?"TEST-ARBEITSBERICHT":"ARBEITSBERICHT",32,y,bold,21,isTest?red:navy);y-=33;
+ const entries=[["Auftragsnummer",String(order.reportNumber||"A-"+order.id)],["Kundennummer",isTest?"TEST-KUNDE":customerNumber({id:order.customerId??customer?.id})||"-"],["Kunde",[customer?.companyName,customer?.name].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" / ")],["Adresse",customer?customerAddress(customer):"-"],["Telefon",customer?.phone],["E-Mail",customer?.email],["Gerät",device?[device.manufacturer,device.model,device.serialNumber].filter(Boolean).join(" / "):"-"],["Termin",(order.scheduledOn||"-")+(order.arrivalFrom&&order.arrivalTo?" / "+order.arrivalFrom+" - "+order.arrivalTo+" Uhr":"")],["Art",order.type],["Status",({open:"Offen",in_progress:"In Bearbeitung",done:"Erledigt",cancelled:"Storniert"} as Record<string,string>)[order.status]||"Unbekannt"],["Techniker",order.technician],["Arbeitszeit",order.laborMinutes+" Minuten"]];
  for(const [a,b] of entries){
   if(y<190)page();txt(p,a+":",32,y,bold,10);const valueLines=wrapReportLine(String(b||"-"),font,401);for(const line of valueLines){if(y<82)page();txt(p,line,162,y,font,10);y-=14;}y-=8;
  }
@@ -182,13 +186,14 @@ export async function makeOrderPdf(order:any,customer:any,device:any){
   p.drawLine({start:{x,y:y-127},end:{x:x+231,y:y-127},thickness:.5,color:grey});
  }
  txt(p,"Elektronisch erfasste Unterschriften; keine qualifizierte elektronische Signatur.",32,38,font,8,grey);
- pdf.getPages().forEach((page,i)=>txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey));
+ pdf.getPages().forEach((page,i)=>{if(isTest)txt(page,"TEST – KEIN TATSÄCHLICHER SERVICEEINSATZ",32,26,bold,9,red);txt(page,"Seite "+(i+1)+" / "+pdf.getPageCount(),492,26,font,8,grey);});
  return pdf.save();
 }
-export function sendPdf(res:Response,bytes:Uint8Array,name:string){
+export function sendPdf(res:Response,bytes:Uint8Array,name:string,inline=false){
  res.setHeader("Content-Type","application/pdf");
- res.setHeader("Content-Disposition",'attachment; filename="'+name.replace(/[^a-zA-Z0-9._-]/g,"_")+'"');
+ res.setHeader("Content-Disposition",(inline?'inline':'attachment')+'; filename="'+name.replace(/[^a-zA-Z0-9._-]/g,"_")+'"');
  res.setHeader("Cache-Control","private, no-store");
  res.send(Buffer.from(bytes));
 }
+
 

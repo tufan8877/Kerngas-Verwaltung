@@ -1,4 +1,4 @@
-import {pgTable,serial,integer,text,date,timestamp,uniqueIndex,index} from "drizzle-orm/pg-core";
+import {pgTable,serial,integer,text,date,timestamp,uniqueIndex,index,jsonb} from "drizzle-orm/pg-core";
 
 const created = () => timestamp("created_at",{withTimezone:true}).defaultNow().notNull();
 
@@ -77,5 +77,12 @@ export const attachments=pgTable("kg_attachments",{
 export const auditEvents=pgTable("kg_audit_events",{
  id:serial("id").primaryKey(),actor:text("actor").notNull(),entity:text("entity").notNull(),
  entityId:integer("entity_id").notNull(),action:text("action").notNull(),summary:text("summary"),
+ createdAt:created()
+});
+
+// Isolated demo data: intentionally no foreign keys into operational records.
+export const testCases=pgTable("kg_test_cases",{
+ id:serial("id").primaryKey(),
+ data:jsonb("data").$type<import("./test-mode").TestCaseData>().notNull(),
  createdAt:created()
 });
