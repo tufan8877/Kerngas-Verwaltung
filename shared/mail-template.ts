@@ -17,6 +17,6 @@ export function defaultMailBody(c:TemplateContext){
   ? "zu Ihrer Rechnung"+(c.invoiceNumber?" "+c.invoiceNumber:"")+" ist derzeit noch ein Betrag"+(c.balance?" von "+c.balance:"")+" offen."+(c.due?" Die Zahlung war am "+c.due+" fällig.":"")+" Bitte begleichen Sie den offenen Betrag. Die Rechnung finden Sie im Anhang. Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie diese Nachricht bitte als gegenstandslos."
   : c.kind==="maintenance_reminder"
   ? "die nächste Wartung"+(c.contractLabel?" laut Ihrem Wartungsvertrag („"+c.contractLabel+"“)":"")+(c.due?" ist am "+c.due+" vorgesehen.":" steht bevor.")+" Bitte kontaktieren Sie uns zur Vereinbarung eines passenden Termins."
-  : "anbei übermitteln wir Ihnen die ausgewählten Unterlagen zu Ihrem Serviceeinsatz.";
- return greeting+"\n\n"+content+"\n\nBei Rückfragen stehen wir Ihnen gerne zur Verfügung.\n\nVielen Dank für Ihr Vertrauen.";
+  : "anbei übermitteln wir Ihnen die Unterlagen zu Ihrem Serviceeinsatz.";
+ return greeting+"\n\n"+content+(c.kind==="documents"?"\n\nBei Fragen zu den Unterlagen oder zu Ihrem Serviceeinsatz stehen wir Ihnen gerne zur Verfügung.\n\nVielen Dank für Ihr Vertrauen in KERNGAS.":"\n\nBei Rückfragen stehen wir Ihnen gerne zur Verfügung.\n\nVielen Dank für Ihr Vertrauen.");
 }
