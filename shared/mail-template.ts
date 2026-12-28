@@ -1,4 +1,8 @@
 export type MailKind="documents"|"payment_reminder"|"maintenance_reminder";
+// Alternate addresses apply to invoice sends and contract reminders only.
+export function canEditMailRecipient(v:{kind:MailKind;invoiceId?:number;contractId?:number;deviceId?:number}){
+ return (v.kind==="documents"&&!!v.invoiceId)||(v.kind==="maintenance_reminder"&&!!v.contractId&&!v.deviceId);
+}
 export type MailReferences={customerNumber?:string;orderNumber?:string;invoiceNumber?:string;contractLabel?:string;deviceLabel?:string};
 export type TemplateContext={kind:MailKind;customerName?:string;company?:boolean;invoiceNumber?:string;contractLabel?:string;deviceLabel?:string;due?:string;balance?:string};
 export const mailBrand={name:"KERNGAS Gasgeräteservice",phone:"0676 61 666 46",email:"office@kerngas.at",website:"https://kerngas.at",logo:"https://kerngas.at/images/Kerngas-Logo_mit_rotem_Flammenemblem.png"};

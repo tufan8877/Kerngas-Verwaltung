@@ -66,7 +66,7 @@ test("branded emails escape user text, show verified references and use an expli
 
 
 
-test("one-time alternate recipient is confirmed and permitted only for an invoice document send",()=>{
+test("one-time alternate recipient is confirmed and permitted for invoice and active contract reminder sends",()=>{
  const stored="kunde@example.org";
  assert.equal(recipientAllowed(input,stored),true);
  assert.equal(recipientAllowed(input," KUNDE@example.org "),true);
@@ -77,12 +77,32 @@ test("one-time alternate recipient is confirmed and permitted only for an invoic
  assert.equal(recipientAllowed({...alt,invoiceId:undefined},stored),false);
  assert.equal(recipientAllowed({...alt,kind:"payment_reminder"},stored),false);
  assert.equal(recipientAllowed({...alt,kind:"maintenance_reminder"},stored),false);
- for(const change of [{invoiceId:undefined},{kind:"payment_reminder",orderId:undefined},{kind:"maintenance_reminder",invoiceId:undefined,orderId:undefined,contractId:1},{recipient:"a@example.org,b@example.org"},{recipient:"a@example.org\r\nBcc: other@example.org"}]){
+ for(const change of [{invoiceId:undefined},{kind:"payment_reminder",orderId:undefined},{kind:"maintenance_reminder",invoiceId:undefined,orderId:undefined,deviceId:1},{recipient:"a@example.org,b@example.org"},{recipient:"a@example.org\r\nBcc: other@example.org"}]){
   assert.equal(mailSchema.safeParse({...alt,...change}).success,false);
  }
  // The actual recipient forms part of the existing duplicate detection.
  assert.notEqual(fingerprint(input),fingerprint(alt));
  assert.equal(fingerprint(alt),fingerprint({...alt,alternateRecipientConfirmed:false}));
+});
+
+test("contract reminder can use a confirmed alternate recipient without changing customer email",async()=>{
+ const {canEditMailRecipient}=await import("../shared/mail-template");
+ const saved="kunde@example.org";
+ const reminder=mailSchema.parse({...input,kind:"maintenance_reminder",invoiceId:undefined,orderId:undefined,contractId:42});
+ assert.equal(canEditMailRecipient(reminder),true);
+ assert.equal(recipientAllowed(reminder,saved),true);
+ const alt=mailSchema.parse({...reminder,recipient:"wartung@example.org",alternateRecipientConfirmed:true});
+ assert.equal(recipientAllowed(alt,saved),true);
+ assert.equal(recipientAllowed(alt,null),true);
+ assert.equal(recipientAllowed({...alt,alternateRecipientConfirmed:false},saved),false);
+ assert.notEqual(fingerprint(reminder),fingerprint(alt));
+ for(const patch of [{confirmed:false},{contractId:undefined},{deviceId:1},{invoiceId:2},{orderId:3},{recipient:"bad-address"},{recipient:"a@example.org,b@example.org"},{recipient:"a@example.org\r\nBcc: other@example.org"}]){
+  assert.equal(mailSchema.safeParse({...alt,...patch}).success,false);
+ }
+ assert.equal(canEditMailRecipient({kind:"maintenance_reminder",deviceId:42}),false);
+ assert.equal(canEditMailRecipient({kind:"payment_reminder",invoiceId:1}),false);
+ assert.equal(canEditMailRecipient({kind:"documents"}),false);
+ assert.equal(canEditMailRecipient({kind:"documents",invoiceId:1}),true);
 });
 
 test("standalone device reminders are exclusive, retain recipient safeguards and render device label",async()=>{

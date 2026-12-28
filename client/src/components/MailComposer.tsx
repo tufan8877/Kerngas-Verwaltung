@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Mail,Send,AlertTriangle,RefreshCw} from "lucide-react";
-import {defaultMailBody,defaultMailSubject,type MailKind} from "../../../shared/mail-template";
+import {canEditMailRecipient,defaultMailBody,defaultMailSubject,type MailKind} from "../../../shared/mail-template";
 type Kind=MailKind;
 export type MailContext={customerId:number;customerName:string;company?:boolean;recipient:string;kind:Kind;invoiceChoices:{id:number;label:string}[];order?:{id:number;label:string};invoiceId?:number;orderId?:number;contractId?:number;deviceId?:number;contractLabel?:string;deviceLabel?:string;due?:string;balance?:string};
 type Status={configured:boolean;provider:string|null;from:string|null};
@@ -13,7 +13,7 @@ export function MailComposer({context:c,onSent}:{context:MailContext;onSent:()=>
  const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[sent,setSent]=useState(false);
  const [invoiceId,setInvoiceId]=useState<number|undefined>(c.invoiceId),[report,setReport]=useState(!!c.orderId),[resend,setResend]=useState(false),[confirmed,setConfirmed]=useState(false);
  const [recipient,setRecipient]=useState(c.recipient);
- const recipientEditable=c.kind==="documents"&&!!invoiceId;
+ const recipientEditable=canEditMailRecipient({...c,invoiceId});
  const target=(recipientEditable?recipient:c.recipient).trim();
  const alternate=recipientEditable&&target.toLowerCase()!==c.recipient.trim().toLowerCase();
  const initialSubject=defaultMailSubject(c.kind,c.invoiceChoices.find(i=>i.id===c.invoiceId)?.label,!!c.orderId,c.order?.label);
@@ -35,7 +35,7 @@ export function MailComposer({context:c,onSent}:{context:MailContext;onSent:()=>
   {missing&&!recipientEditable&&<div className="hint"><AlertTriangle size={18}/> Keine E-Mail-Adresse hinterlegt. {c.kind==="documents"&&c.invoiceChoices.length>0?"Bitte eine Rechnung auswählen und eine Empfängeradresse eingeben oder die Kundenakte bearbeiten.":"Bitte zuerst die Kundenakte bearbeiten."}</div>}
   <div className="form-grid"><label className="field"><span>Absender</span><input readOnly value={status?.from||"Noch nicht eingerichtet"}/></label>
    <label className="field"><span>{recipientEditable?"Empfänger-E-Mail-Adresse *":"Empfänger (Kundenakte)"}</span><input type="email" required={recipientEditable} maxLength={254} readOnly={!recipientEditable} value={recipientEditable?recipient:c.recipient} placeholder={recipientEditable?"name@beispiel.at":"Keine E-Mail-Adresse"} onChange={e=>{setRecipient(e.target.value);setConfirmed(false);}}/>{recipientEditable&&<small>Nur für diese E-Mail änderbar. Die gespeicherte Kundenadresse bleibt unverändert.</small>}</label>
-   {alternate&&target&&<div className="field wide"><div className="hint"><AlertTriangle size={18}/> Abweichende Empfängeradresse. Bitte prüfen, ob der Empfänger die Rechnung und gegebenenfalls den Arbeitsbericht erhalten darf.</div>{c.recipient&&<button type="button" className="mini" onClick={()=>{setRecipient(c.recipient);setConfirmed(false);}}>Gespeicherte Kundenadresse verwenden</button>}</div>}
+   {alternate&&target&&<div className="field wide"><div className="hint"><AlertTriangle size={18}/> Abweichende Empfängeradresse. Bitte prüfen, ob der Empfänger {c.kind==="maintenance_reminder"?"die Erinnerung an die nächste Thermenüberprüfung":"die Rechnung und gegebenenfalls den Arbeitsbericht"} erhalten darf.</div>{c.recipient&&<button type="button" className="mini" onClick={()=>{setRecipient(c.recipient);setConfirmed(false);}}>Gespeicherte Kundenadresse verwenden</button>}</div>}
    <label className="field wide"><span>Betreff *</span><input required maxLength={180} value={subject} onChange={e=>{setSubject(e.target.value);setSubjectEdited(true);setConfirmed(false);}}/></label>
    <label className="field wide"><span>Nachricht *</span><textarea rows={9} required maxLength={10000} value={body} onChange={e=>{setBody(e.target.value);setConfirmed(false);}}/></label>
   </div>

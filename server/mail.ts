@@ -24,7 +24,7 @@ async function makeAttachments(p:MailInput){
  if(p.invoiceId&&(!i||i.customerId!==c.id||!validRealInvoice(i)))throw new MailError("Nur ausgestellte, echte Rechnungen dieses Kunden dürfen versendet werden.");
  if(p.orderId&&(!o||o.customerId!==c.id||!validRealOrder(o)))throw new MailError("Dieser Arbeitsbericht kann nicht versendet werden.");
  if(i&&o&&i.orderId!==o.id)throw new MailError("Rechnung und Arbeitsbericht gehören nicht zum selben Auftrag.");
- if(!recipientAllowed(p,c.email))throw new MailError("Abweichende Empfängeradresse nur bei ausgewählter Rechnung und ausdrücklicher Versandbestätigung zulässig. Die Kundenakte bleibt unverändert.");
+ if(!recipientAllowed(p,c.email))throw new MailError("Abweichende Empfängeradresse nur beim Rechnungsversand oder bei Wartungsvertragserinnerungen und mit ausdrücklicher Versandbestätigung zulässig. Die Kundenakte bleibt unverändert.");
  if(i){
   const ps=await db.select().from(payments).where(eq(payments.invoiceId,i.id));
   if(p.kind==="payment_reminder"&&(i.status!=="issued"||!i.dueOn||i.dueOn>=now()||i.grossCents-ps.reduce((s,x)=>s+x.amountCents,0)<=0))throw new MailError("Zahlungserinnerung nur bei überfälliger, offener Rechnung möglich.");
