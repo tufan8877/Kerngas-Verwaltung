@@ -7,9 +7,16 @@ export const mailSchema=z.object({
  invoiceId:id.optional(),orderId:id.optional(),contractId:id.optional(),
  subject:z.string().trim().min(1).max(180).refine(v=>!/[\r\n\x00]/.test(v)),
  body:z.string().trim().min(1).max(10000).refine(v=>!v.includes("\x00")),
- requestId:z.string().uuid(),resend:z.boolean().default(false),confirmed:z.literal(true)
-}).strict().refine(v=>v.kind==="documents"?(!!(v.invoiceId||v.orderId)&&!v.contractId):v.kind==="payment_reminder"?(!!v.invoiceId&&!v.orderId&&!v.contractId):!!v.contractId&&!v.invoiceId&&!v.orderId,{message:"Ungültige Dokumentauswahl."});
+ requestId:z.string().uuid(),resend:z.boolean().default(false),confirmed:z.literal(true),alternateRecipientConfirmed:z.boolean().default(false)
+}).strict().refine(v=>v.kind==="documents"?(!!(v.invoiceId||v.orderId)&&!v.contractId):v.kind==="payment_reminder"?(!!v.invoiceId&&!v.orderId&&!v.contractId):!!v.contractId&&!v.invoiceId&&!v.orderId,{message:"Ungültige Dokumentauswahl."}).refine(v=>!v.alternateRecipientConfirmed||(v.kind==="documents"&&!!v.invoiceId),{message:"Abweichende Empfänger sind nur beim Rechnungsversand zulässig."});
 export type MailInput=z.infer<typeof mailSchema>;
+// An alternative address is per send only. The caller must pass a validated
+// request and verify that the invoice (and any report) belongs to this customer.
+export function recipientAllowed(v:Pick<MailInput,"recipient"|"kind"|"invoiceId"|"alternateRecipientConfirmed">,savedEmail:string|null|undefined){
+ const saved=savedEmail?.trim().toLowerCase();
+ if(saved&&saved===v.recipient.trim().toLowerCase())return true;
+ return v.kind==="documents"&&!!v.invoiceId&&v.alternateRecipientConfirmed===true;
+}
 export const fingerprint=(v:MailInput)=>createHash("sha256").update(JSON.stringify([v.customerId,v.recipient.toLowerCase(),v.kind,v.invoiceId||null,v.orderId||null,v.contractId||null,v.subject,v.body])).digest("hex");
 export const validRealInvoice=(i:{number?:string|null;issuedOn?:string|null;status:string})=>!!i.number&&!!i.issuedOn&&!/^TEST(?:[-_]|$)/i.test(i.number)&&["issued","paid","void"].includes(i.status);
 export const validRealOrder=(o:{number?:string|null;status:string})=>!/^TEST(?:[-_]|$)/i.test(o.number||"")&&o.status!=="cancelled";
