@@ -1,10 +1,11 @@
 import type {Express,Request,Response,NextFunction} from "express";
 import {z} from "zod";
-import {eq,desc} from "drizzle-orm";
+import {eq,desc,and} from "drizzle-orm";
 import {db} from "./db";
 import {customers,devices,orders,contracts,auditEvents,invoices,invoiceSequences,attachments} from "../shared/schema";
 import {makeOrderPdf,sendPdf} from "./pdf";
 import {isSigned,signedOrderChangeAllowed} from "../shared/document-guards";
+import {completedMaintenanceDate,maintenanceUpdate,viennaDate} from "../shared/dashboard";
 
 class InputError extends Error {}
 type Handler=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
@@ -46,6 +47,25 @@ async function checkDeviceCustomer(customerId:number,deviceId:number|null|undefi
  const [d]=await db.select().from(devices).where(eq(devices.id,deviceId));
  if(!d||d.customerId!==customerId)throw new InputError("Das ausgewählte Gerät gehört nicht zu diesem Kunden.");
 }
+type Tx=Parameters<Parameters<typeof db.transaction>[0]>[0];
+async function advanceMaintenance(tx:Tx,req:Request,order:typeof orders.$inferSelect){
+ const serviceDate=completedMaintenanceDate(order,viennaDate());
+ if(!serviceDate||!order.deviceId)return;
+ // The order row is locked by the update transaction; a newly inserted order is private to its transaction.
+ const [prior]=await tx.select({id:auditEvents.id}).from(auditEvents).where(and(eq(auditEvents.entity,"order"),eq(auditEvents.entityId,order.id),eq(auditEvents.action,"maintenance_advanced")));
+ if(prior)return;
+ const [device]=await tx.select().from(devices).where(eq(devices.id,order.deviceId)).for("update");
+ if(!device||device.customerId!==order.customerId)return;
+ const linked=await tx.select().from(contracts).where(and(eq(contracts.deviceId,device.id),eq(contracts.customerId,device.customerId),eq(contracts.status,"active"))).orderBy(contracts.id).for("update");
+ const update=maintenanceUpdate(device,linked,serviceDate);
+ if(!update)return;
+ await tx.update(devices).set(update.device).where(eq(devices.id,device.id));
+ for(const c of update.contracts){
+  await tx.update(contracts).set({nextDueOn:c.nextDueOn}).where(eq(contracts.id,c.id));
+  await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"contract",entityId:c.id,action:"maintenance_advanced",summary:"Auftrag "+order.id+"; nächste Wartung "+c.nextDueOn});
+ }
+ await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:order.id,action:"maintenance_advanced",summary:"Wartung "+serviceDate+"; Gerät "+device.id+"; nächste Wartung "+update.device.nextServiceOn});
+}
 export function registerCrud(app:Express){
  app.get("/api/customers",wrap(async(_req,res)=>res.json(await db.select().from(customers).orderBy(desc(customers.id)))));
  app.post("/api/customers",wrap(async(req,res)=>{const p=customerSchema.parse(req.body);const [row]=await db.insert(customers).values(p).returning();await audit(req,"customer",row.id,"created");res.status(201).json(row);}));
@@ -56,7 +76,7 @@ export function registerCrud(app:Express){
  app.put("/api/devices/:id",wrap(async(req,res)=>{const p=deviceSchema.partial().parse(req.body);const current=(await db.select().from(devices).where(eq(devices.id,id(req.params.id))))[0];if(!current)return res.status(404).json({message:"Geraet nicht gefunden"});const [row]=await db.update(devices).set(p).where(eq(devices.id,current.id)).returning();await audit(req,"device",row.id,"updated");res.json(row);}));
 
  app.get("/api/orders",wrap(async(_req,res)=>res.json(await db.select().from(orders).orderBy(desc(orders.id)))));
- app.post("/api/orders",wrap(async(req,res)=>{const p=orderSchema.parse(req.body);validateWindow(p);await checkDeviceCustomer(p.customerId,p.deviceId);const row=await db.transaction(async tx=>{const day=new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"}),year=Number(day.slice(0,4));await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");const next=seq.lastValue+1;await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));const number=day.slice(0,4)+day.slice(8,10)+day.slice(5,7)+String(next).padStart(5,"0");const [saved]=await tx.insert(orders).values({...p,number}).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:saved.id,action:"created"});return saved;});res.status(201).json(row);}));
+ app.post("/api/orders",wrap(async(req,res)=>{const p=orderSchema.parse(req.body);validateWindow(p);await checkDeviceCustomer(p.customerId,p.deviceId);const row=await db.transaction(async tx=>{const day=new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"}),year=Number(day.slice(0,4));await tx.insert(invoiceSequences).values({year,lastValue:0}).onConflictDoNothing();const [seq]=await tx.select().from(invoiceSequences).where(eq(invoiceSequences.year,year)).for("update");const next=seq.lastValue+1;await tx.update(invoiceSequences).set({lastValue:next}).where(eq(invoiceSequences.year,year));const number=day.slice(0,4)+day.slice(8,10)+day.slice(5,7)+String(next).padStart(5,"0");const [saved]=await tx.insert(orders).values({...p,number}).returning();await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:saved.id,action:"created"});await advanceMaintenance(tx,req,saved);return saved;});res.status(201).json(row);}));
  app.put("/api/orders/:id",wrap(async(req,res)=>{
   const p=orderSchema.partial().parse(req.body),n=id(req.params.id);
   const saved=await db.transaction(async tx=>{
@@ -73,6 +93,7 @@ export function registerCrud(app:Express){
    if(!Object.keys(p).length)return current;
    const [row]=await tx.update(orders).set(p).where(eq(orders.id,n)).returning();
    await tx.insert(auditEvents).values({actor:req.session.adminEmail||"admin",entity:"order",entityId:n,action:!isSigned(current)&&isSigned(row)?"signed":"updated"});
+   if(current.status!=="done"&&row.status==="done")await advanceMaintenance(tx,req,row);
    return row;
   });
   if(!saved)return res.status(404).json({message:"Auftrag nicht gefunden"});

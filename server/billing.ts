@@ -8,6 +8,7 @@ import {mayDeleteDraft,validServiceDate,invoiceServiceInfo} from "../shared/docu
 import {PDFDocument} from "pdf-lib";
 import {buildAccounting,parsePeriod,type Period} from "./accounting-report";
 import {makeAccountingPdf,type ReportSection,type DocumentResult} from "./accounting-pdf";
+import {dueMaintenance,openReceivables} from "../shared/dashboard";
 
 type H=(req:Request,res:Response,next:NextFunction)=>Promise<unknown>;
 const wrap=(f:H)=>(req:Request,res:Response,next:NextFunction)=>{Promise.resolve(f(req,res,next)).catch(next);};
@@ -217,16 +218,14 @@ export function registerBilling(app:Express){
   const [cs,ds,os,ct,ivs,ps,es]=await Promise.all([
    db.select().from(customers),db.select().from(devices),db.select().from(orders),db.select().from(contracts),
    db.select().from(invoices),db.select().from(payments),db.select().from(expenses)]);
-  const month=today().slice(0,7),paidByInvoice=new Map<number,number>();
-  for(const p of ps)paidByInvoice.set(p.invoiceId,(paidByInvoice.get(p.invoiceId)||0)+p.amountCents);
-  const openCents=ivs.filter(i=>i.status==="issued").reduce((s,i)=>s+Math.max(0,i.grossCents-(paidByInvoice.get(i.id)||0)),0);
+  const day=today(),month=day.slice(0,7),openInvoices=openReceivables(ivs,ps,day);
+  const openCents=openInvoices.reduce((s,i)=>s+i.balanceCents,0);
   const incomeCents=ps.filter(p=>p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0);
   const expenseCents=es.filter(e=>e.paidOn?.startsWith(month)).reduce((s,e)=>s+e.grossCents,0);
-  const soon=today();const limit=new Date(soon+"T12:00:00Z");limit.setUTCDate(limit.getUTCDate()+30);
-  const dueContracts=ct.filter(c=>c.status==="active"&&c.nextDueOn<=limit.toISOString().slice(0,10));
+  const maintenanceDue=dueMaintenance(ds,ct,day);
   res.json({cashCents:ps.filter(p=>p.method==="cash"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),cardCents:ps.filter(p=>p.method==="card"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),bankCents:ps.filter(p=>p.method==="bank"&&p.paidOn.startsWith(month)).reduce((s,p)=>s+p.amountCents,0),customers:cs.length,devices:ds.length,openOrders:os.filter(o=>!["done","cancelled"].includes(o.status)).length,
-   dueContracts:dueContracts.length,openCents,incomeCents,expenseCents,netCashflowCents:incomeCents-expenseCents,
-   issuedGrossCents:ivs.filter(i=>["issued","paid"].includes(i.status)&&i.issuedOn?.startsWith(month)).reduce((s,i)=>s+i.grossCents,0),invoiceCount:ivs.filter(i=>["issued","paid"].includes(i.status)).length,activeContracts:ct.filter(c=>c.status==="active").length,recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6),contractsDue:dueContracts.slice(0,6)});
+   dueContracts:maintenanceDue.length,maintenanceDue,openInvoices,openCents,incomeCents,expenseCents,netCashflowCents:incomeCents-expenseCents,
+   issuedGrossCents:ivs.filter(i=>["issued","paid"].includes(i.status)&&i.issuedOn?.startsWith(month)).reduce((s,i)=>s+i.grossCents,0),invoiceCount:ivs.filter(i=>["issued","paid"].includes(i.status)).length,activeContracts:ct.filter(c=>c.status==="active").length,recentOrders:os.sort((a,b)=>b.id-a.id).slice(0,6)});
  }));
  app.get("/api/accounting",wrap(async(req,res)=>{
   const period=requestedPeriod(req);if(!period)return res.status(400).json({message:"Ungültiger Zeitraum"});

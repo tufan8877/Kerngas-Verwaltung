@@ -2,7 +2,7 @@ import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Mail,Send,AlertTriangle,RefreshCw} from "lucide-react";
 import {defaultMailBody,defaultMailSubject,type MailKind} from "../../../shared/mail-template";
 type Kind=MailKind;
-export type MailContext={customerId:number;customerName:string;company?:boolean;recipient:string;kind:Kind;invoiceChoices:{id:number;label:string}[];order?:{id:number;label:string};invoiceId?:number;orderId?:number;contractId?:number;contractLabel?:string;due?:string;balance?:string};
+export type MailContext={customerId:number;customerName:string;company?:boolean;recipient:string;kind:Kind;invoiceChoices:{id:number;label:string}[];order?:{id:number;label:string};invoiceId?:number;orderId?:number;contractId?:number;deviceId?:number;contractLabel?:string;deviceLabel?:string;due?:string;balance?:string};
 type Status={configured:boolean;provider:string|null;from:string|null};
 type Log={id:number;createdAt:string;status:string;recipient:string;subject:string;kind:string;documents:string[]};
 async function call<T>(path:string,body?:unknown):Promise<T>{
@@ -18,13 +18,13 @@ export function MailComposer({context:c,onSent}:{context:MailContext;onSent:()=>
  const alternate=recipientEditable&&target.toLowerCase()!==c.recipient.trim().toLowerCase();
  const initialSubject=defaultMailSubject(c.kind,c.invoiceChoices.find(i=>i.id===c.invoiceId)?.label,!!c.orderId,c.order?.label);
  const [subject,setSubject]=useState(initialSubject),[subjectEdited,setSubjectEdited]=useState(false);
- const [body,setBody]=useState(()=>defaultMailBody({kind:c.kind,customerName:c.customerName,company:c.company,invoiceNumber:c.invoiceChoices[0]?.label,contractLabel:c.contractLabel,due:c.due,balance:c.balance}));
+ const [body,setBody]=useState(()=>defaultMailBody({kind:c.kind,customerName:c.customerName,company:c.company,invoiceNumber:c.invoiceChoices[0]?.label,contractLabel:c.contractLabel,deviceLabel:c.deviceLabel,due:c.due,balance:c.balance}));
  useEffect(()=>{if(!subjectEdited)setSubject(defaultMailSubject(c.kind,c.invoiceChoices.find(i=>i.id===invoiceId)?.label,report,report?c.order?.label:undefined));},[c,invoiceId,report,subjectEdited]);
  const lock=useRef(false);
  useEffect(()=>{call<Status>("status").then(setStatus).catch(e=>setError(e.message));},[]);
  function send(e:FormEvent){e.preventDefault();if(lock.current||!status?.configured||!confirmed||sent||!target)return;
   lock.current=true;setBusy(true);setError("");setNotice("");
-  void call<{message:string}>("send",{customerId:c.customerId,recipient:target,alternateRecipientConfirmed:alternate&&confirmed,kind:c.kind,invoiceId,orderId:c.kind==="documents"&&report?c.order?.id:undefined,contractId:c.contractId,subject,body,requestId:crypto.randomUUID(),resend,confirmed:true})
+  void call<{message:string}>("send",{customerId:c.customerId,recipient:target,alternateRecipientConfirmed:alternate&&confirmed,kind:c.kind,invoiceId,orderId:c.kind==="documents"&&report?c.order?.id:undefined,contractId:c.contractId,deviceId:c.deviceId,subject,body,requestId:crypto.randomUUID(),resend,confirmed:true})
    .then(r=>{setSent(true);setNotice(r.message+" Die Zustellung ins Kundenpostfach ist damit noch nicht bestätigt.");onSent();})
    .catch(e=>{setError(e.message);setConfirmed(false);onSent();}).finally(()=>{lock.current=false;setBusy(false);});
  }

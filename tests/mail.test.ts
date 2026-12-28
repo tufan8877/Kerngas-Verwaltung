@@ -84,3 +84,16 @@ test("one-time alternate recipient is confirmed and permitted only for an invoic
  assert.notEqual(fingerprint(input),fingerprint(alt));
  assert.equal(fingerprint(alt),fingerprint({...alt,alternateRecipientConfirmed:false}));
 });
+
+test("standalone device reminders are exclusive, retain recipient safeguards and render device label",async()=>{
+ const {defaultMailBody}=await import("../shared/mail-template");const {renderMail}=await import("../server/mail-design");
+ const device=mailSchema.parse({...input,kind:"maintenance_reminder",invoiceId:undefined,orderId:undefined,deviceId:42});
+ for(const patch of [{contractId:1},{deviceId:undefined},{invoiceId:2},{orderId:3},{alternateRecipientConfirmed:true},{kind:"documents",invoiceId:2},{kind:"payment_reminder",invoiceId:2}])assert.equal(mailSchema.safeParse({...device,...patch}).success,false);
+ assert.equal(recipientAllowed(device,input.recipient),true);
+ assert.equal(recipientAllowed({...device,recipient:"other@example.org"},input.recipient),false);
+ assert.notEqual(fingerprint(device),fingerprint({...device,deviceId:43}));
+ const body=defaultMailBody({kind:"maintenance_reminder",deviceLabel:"Vaillant ecoTEC",due:"2027-01-01"});
+ assert.match(body,/Ihres Gasgeräts/);assert.doesNotMatch(body,/Wartungsvertrag/);
+ const design=renderMail({kind:"maintenance_reminder",body,filenames:[],references:{deviceLabel:"Vaillant ecoTEC"}});
+ assert.match(design.html,/Gasgerät/);assert.match(design.html,/Vaillant ecoTEC/);
+});

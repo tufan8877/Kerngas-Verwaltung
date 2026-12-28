@@ -2,6 +2,7 @@ import {customerNumber} from "../shared/customer-number";
 import type {MailReferences} from "../shared/mail-template";
 import type {Express,Request,Response,NextFunction} from "express";
 import {and,desc,eq,sql} from "drizzle-orm";
+import {deviceTitle,maintenanceLimit} from "../shared/dashboard";
 import {db} from "./db";
 import {customers,orders,devices,invoices,invoiceItems,payments,contracts,auditEvents} from "../shared/schema";
 import {makeOrderPdf,makeInvoicePdf} from "./pdf";
@@ -42,6 +43,7 @@ async function makeAttachments(p:MailInput){
   files.push({filename:pdfName("Arbeitsbericht-",number),content:Buffer.from(await makeOrderPdf({...o,reportNumber:number},c,d))});
  }
  if(p.contractId){const [contract]=await db.select().from(contracts).where(eq(contracts.id,p.contractId));if(!contract||contract.customerId!==c.id||contract.status!=="active")throw new MailError("Nur aktive Wartungsverträge dieses Kunden können erinnert werden.");references.contractLabel=contract.title;}
+ if(p.deviceId){const [device]=await db.select().from(devices).where(eq(devices.id,p.deviceId));if(!device||device.customerId!==c.id||!device.nextServiceOn||device.nextServiceOn>maintenanceLimit(now()))throw new MailError("Nur fällige Geräte dieses Kunden können erinnert werden.");const active=await db.select({id:contracts.id}).from(contracts).where(and(eq(contracts.deviceId,device.id),eq(contracts.customerId,c.id),eq(contracts.status,"active")));if(active.length)throw new MailError("Für dieses Gerät besteht ein aktiver Wartungsvertrag. Bitte die Vertragserinnerung verwenden.");references.deviceLabel=deviceTitle(device);}
  if(files.reduce((s,f)=>s+f.content.length,0)>10*1024*1024)throw new MailError("PDF-Anhänge überschreiten 10 MB.",413);
  return {files,references};
 }

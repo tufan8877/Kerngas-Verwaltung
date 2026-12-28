@@ -157,3 +157,9 @@ Der separate Testbereich und der Test-E-Mail-Versand sind nicht mehr verfügbar.
 - Kein Schema-Push erforderlich. Die Tests simulieren den HTTPS-Anbieter,
   sie versenden keine echte E-Mail. Live-Konfiguration und Versandtest stehen aus.
 
+
+## Fälligkeiten im Dashboard
+- Offene Forderungen: ausgestellte Rechnungen mit positivem Restbetrag, sortiert nach Fälligkeitsdatum. Bereits bezahlte, stornierte und Entwurfsrechnungen sind ausgeschlossen. Überfällig ab dem Tag nach dem Zahlungsziel.
+- Wartungsübersicht: überfällige und in den nächsten 30 Kalendertagen fällige aktive Verträge sowie Gasgeräte mit gespeicherter nächster Wartung. Ein Gerät mit aktivem, ausdrücklich verknüpftem Vertrag erscheint nur über die Vertragseinträge; Verträge ohne Gerät bleiben eigenständige Einträge.
+- Eine neu abgeschlossene Wartung mit verknüpftem Gerät aktualisiert einmalig das letzte Wartungsdatum und die nächste Fälligkeit im gleichen Datenbankvorgang. Maßgeblich ist das gespeicherte Termindatum (ohne Termin: heutiges Wiener Datum); Zukunftstermine, andere Auftragsarten und bereits abgeschlossene Altfälle werden nicht automatisch fortgeschrieben. Aktive gerätebezogene Verträge verwenden ihr Intervall, Geräte ohne solchen Vertrag 12 Monate. Neuere gespeicherte Daten werden nicht zurückgesetzt. Verträge ohne zugeordnetes Gerät müssen manuell fortgeschrieben werden.
+- Erinnerungen werden nur nach ausdrücklicher Versandbestätigung an die hinterlegte Kundenadresse gesendet. Gerätespezifische Erinnerungen gelten nur für fällige Geräte ohne aktiven gerätebezogenen Vertrag. Keine automatischen E-Mails oder schemaändernden Migrationen.

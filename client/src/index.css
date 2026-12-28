@@ -364,3 +364,6 @@ td{font-size:var(--type-label)}
 }
 /* Retain a readable size even when native browser text settings are increased. */
 .metric-title,.metric strong,.nav-item,.field span,.customer-result-info,.listline small{overflow-wrap:anywhere}
+
+/* Dashboard reminders and receivables */
+.reminder-row .reminder-actions{justify-content:flex-end;align-items:center;gap:8px}.reminder-date{font-size:var(--type-control,14px);font-weight:600;white-space:nowrap}.overdue-label,.listline .overdue-label{display:block;color:#b91c1c;font-size:12px;font-weight:700;white-space:nowrap}.reminder-row .text-button{display:block;margin-bottom:5px}@media(max-width:600px){.reminder-row .reminder-actions{justify-content:flex-start;max-width:100%}}

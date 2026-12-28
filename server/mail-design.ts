@@ -3,7 +3,7 @@ type DesignInput={kind?:MailKind;body:string;references?:MailReferences;filename
 const escape=(s:string)=>s.replace(/[&<>"'{}]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;","{":"&#123;","}":"&#125;"}[c]!));
 const paragraph=(s:string)=>escape(s).replace(/\r\n?|\n/g,"<br>");
 const rowsFor=(r:MailReferences)=>[
- ["Kundennummer",r.customerNumber],["Serviceauftragsnummer",r.orderNumber],["Rechnungsnummer",r.invoiceNumber],["Wartungsvertrag",r.contractLabel]
+ ["Kundennummer",r.customerNumber],["Serviceauftragsnummer",r.orderNumber],["Rechnungsnummer",r.invoiceNumber],["Wartungsvertrag",r.contractLabel],["Gasgerät",r.deviceLabel]
 ].filter((r):r is [string,string]=>!!r[1]);
 export function renderMail(m:DesignInput){
  const title=mailTitle(m.kind||"documents",m.invoice??!!m.references?.invoiceNumber,m.report??!!m.references?.orderNumber);
