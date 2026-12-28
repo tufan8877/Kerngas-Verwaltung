@@ -7,7 +7,9 @@ const rowsFor=(r:MailReferences)=>[
 ].filter((r):r is [string,string]=>!!r[1]);
 export function renderMail(m:DesignInput){
  const title=mailTitle(m.kind||"documents",m.invoice??!!m.references?.invoiceNumber,m.report??!!m.references?.orderNumber);
- const pairs=rowsFor(m.references||{});
+ const references=m.references||{};
+ // A complimentary service reminder must not imply a contractual obligation in the customer-facing details.
+ const pairs=rowsFor(m.kind==="maintenance_reminder"?{...references,contractLabel:undefined}:references);
  const warning="TEST – ausschließlich zur Prüfung des E-Mail-Versands. Keine echte Rechnung, keine Zahlungsaufforderung.";
  const signature="Mit freundlichen Grüßen\n"+mailBrand.name+"\nWartung, Reparatur & Stördienst\n"+mailBrand.phone+"\n"+mailBrand.email+"\n"+mailBrand.website;
  const text=[m.test?warning:"",m.body,pairs.map(([k,v])=>k+": "+v).join("\n"),m.filenames.length?"PDF-Anhänge:\n"+m.filenames.join("\n"):"",signature].filter(Boolean).join("\n\n");

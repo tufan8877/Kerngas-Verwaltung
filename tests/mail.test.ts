@@ -50,7 +50,7 @@ test("branded emails escape user text, show verified references and use an expli
  const {renderMail}=await import("../server/mail-design");
  const {defaultMailBody,defaultMailSubject,mailBrand}=await import("../shared/mail-template");
  assert.match(defaultMailBody({kind:"documents",customerName:"Alex Müller"}),/^Guten Tag Alex Müller,/);
- assert.match(defaultMailBody({kind:"documents",customerName:"Muster GmbH",company:true}),/^Guten Tag,/);
+ assert.match(defaultMailBody({kind:"documents",customerName:"Muster GmbH",company:true}),/^Guten Tag Muster GmbH,/);
  assert.match(defaultMailSubject("documents","R-123",true,"A-456"),/R-123/);
  const m={kind:"documents" as const,body:"Guten Tag Alex,\n\n<script>alert(1)</script> & {{contact.EMAIL}}",filenames:["Rechnung-R-123.pdf"],references:{customerNumber:"K-00001",invoiceNumber:"R-123",orderNumber:"A-456"},invoice:true,report:true};
  const real=renderMail(m);
@@ -96,4 +96,24 @@ test("standalone device reminders are exclusive, retain recipient safeguards and
  assert.match(body,/Ihres Gasgeräts/);assert.doesNotMatch(body,/Wartungsvertrag/);
  const design=renderMail({kind:"maintenance_reminder",body,filenames:[],references:{deviceLabel:"Vaillant ecoTEC"}});
  assert.match(design.html,/Gasgerät/);assert.match(design.html,/Vaillant ecoTEC/);
+});
+
+test("approved customer-facing texts are personalized and maintenance is a non-contractual service reminder",async()=>{
+ const {defaultMailBody,defaultMailSubject}=await import("../shared/mail-template");
+ const {renderMail}=await import("../server/mail-design");
+ const body=defaultMailBody({kind:"documents",customerName:"  Alex Müller  ",company:true});
+ assert.equal(body,"Guten Tag Alex Müller,\n\nanbei übermitteln wir Ihnen die Unterlagen zu Ihrem Serviceeinsatz.\n\nBei Rückfragen stehen wir Ihnen gerne zur Verfügung.\n\nVielen Dank für Ihr Vertrauen in KERNGAS.");
+ const reminder=defaultMailBody({kind:"maintenance_reminder",customerName:"Alex Müller",contractLabel:"Wartungsvertrag intern",due:"2099-01-27"});
+ assert.match(reminder,/^Guten Tag Alex Müller,/);
+ assert.match(reminder,/gemäß unseren Serviceunterlagen steht die nächste Überprüfung Ihrer Gastherme am 27\.01\.2099 bevor/);
+ assert.match(reminder,/Zur Sicherstellung eines zuverlässigen und sicheren Gerätebetriebs/);
+ assert.match(reminder,/Für eine Terminvereinbarung sowie bei weiteren Fragen stehen wir Ihnen gerne zur Verfügung/);
+ assert.doesNotMatch(reminder,/Wartungsvertrag|freundlich daran erinnern/);
+ assert.equal(defaultMailSubject("maintenance_reminder"),"KERNGAS | Erinnerung an Ihre nächste Thermenüberprüfung");
+ const old=defaultMailBody({kind:"maintenance_reminder",customerName:"Alex Müller",due:"2000-01-01"});
+ assert.match(old,/war die nächste Überprüfung Ihrer Gastherme für den 01\.01\.2000 vorgesehen/);
+ assert.match(defaultMailBody({kind:"maintenance_reminder",due:"–"}),/Ihrer Gastherme bevor/);
+ const design=renderMail({kind:"maintenance_reminder",body:reminder,filenames:[],references:{customerNumber:"K-00001",contractLabel:"Wartungsvertrag intern"}});
+ assert.match(design.html,/K-00001/);assert.doesNotMatch(design.html,/Wartungsvertrag/);assert.doesNotMatch(design.text,/Wartungsvertrag/);
+ assert.equal((design.text.match(/Mit freundlichen Grüßen/g)||[]).length,1);
 });
