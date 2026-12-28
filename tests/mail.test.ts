@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import {strict as assert} from "node:assert";
-import {mailSchema,fingerprint,priorMailDecision,validRealInvoice,validRealOrder} from "../server/mail-format";
+import {mailSchema,fingerprint,priorMailDecision,validRealInvoice,validRealOrder,recipientAllowed} from "../server/mail-format";
 import {mailConfig,sendCustomerMail} from "../server/mail-transport";
 const input=mailSchema.parse({customerId:1,recipient:"kunde@example.org",kind:"documents",invoiceId:2,orderId:3,subject:"Rechnung",body:"Bitte prüfen",requestId:"285268d5-288e-4e15-88d5-66dbdce93073",resend:false,confirmed:true});
 test("mail payload requires confirmed single recipient and rejects header injection and invalid document combinations",()=>{
@@ -96,4 +96,24 @@ test("test mode sends branded reminder variants without production documents",as
  now+=60001;
  assert.equal(await call({...req,previewKind:"payment_reminder",documents:{caseId:4,order:false,invoice:true}}),200);
  assert.equal(sent[1].kind,"payment_reminder");assert.equal(sent[1].test,true);assert.equal(sent[1].references?.invoiceNumber,"TEST-R-123");assert.equal(loads,1);
+});
+
+
+test("one-time alternate recipient is confirmed and permitted only for an invoice document send",()=>{
+ const stored="kunde@example.org";
+ assert.equal(recipientAllowed(input,stored),true);
+ assert.equal(recipientAllowed(input," KUNDE@example.org "),true);
+ const alt=mailSchema.parse({...input,recipient:"buchhaltung@example.org",alternateRecipientConfirmed:true});
+ assert.equal(recipientAllowed(alt,stored),true);
+ assert.equal(recipientAllowed(alt,null),true);
+ assert.equal(recipientAllowed({...alt,alternateRecipientConfirmed:false},stored),false);
+ assert.equal(recipientAllowed({...alt,invoiceId:undefined},stored),false);
+ assert.equal(recipientAllowed({...alt,kind:"payment_reminder"},stored),false);
+ assert.equal(recipientAllowed({...alt,kind:"maintenance_reminder"},stored),false);
+ for(const change of [{invoiceId:undefined},{kind:"payment_reminder",orderId:undefined},{kind:"maintenance_reminder",invoiceId:undefined,orderId:undefined,contractId:1},{recipient:"a@example.org,b@example.org"},{recipient:"a@example.org\r\nBcc: other@example.org"}]){
+  assert.equal(mailSchema.safeParse({...alt,...change}).success,false);
+ }
+ // The actual recipient forms part of the existing duplicate detection.
+ assert.notEqual(fingerprint(input),fingerprint(alt));
+ assert.equal(fingerprint(alt),fingerprint({...alt,alternateRecipientConfirmed:false}));
 });
