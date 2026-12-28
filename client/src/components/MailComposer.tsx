@@ -57,27 +57,10 @@ export function MailHistory({customerId,version}:{customerId:number;version:numb
  {error&&<div className="error">{error}</div>}{loading?<p>Versandverlauf wird geladen …</p>:!rows.length?<p className="subtle">Noch keine E-Mails aus der Verwaltung versendet.</p>:rows.map(r=><div className="listline" key={r.id}><div><strong>{r.subject}</strong><small>{new Date(r.createdAt).toLocaleString("de-AT",{timeZone:"Europe/Vienna"})} · {r.recipient}</small><small>{r.documents.join(" · ")}</small></div><strong>{labels[r.status]||r.status}</strong></div>)}
  </section>;
 }
-export function MailSetup({testCase}:{testCase?:{id:number;orderLabel:string;invoiceLabel?:string}}={}){
- const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false);
- const [recipient,setRecipient]=useState(""),[order,setOrder]=useState(true),[invoice,setInvoice]=useState(!!testCase?.invoiceLabel),[previewKind,setPreviewKind]=useState<Kind>("documents");
- const lock=useRef(false);
- useEffect(()=>{call<Status>("status").then(s=>{setStatus(s);setRecipient(s.from||"");}).catch(e=>setError(e.message));},[]);
- function sendTest(e:FormEvent){
-  e.preventDefault();
-  if(lock.current||!status?.configured||!confirmed||!recipient.trim()||(previewKind==="documents"&&testCase&&!order&&!invoice)||(previewKind==="payment_reminder"&&!testCase?.invoiceLabel))return;
-  lock.current=true;setBusy(true);setError("");setNotice("");setConfirmed(false);
-  void call<{message:string}>("test",{confirmed:true,recipient:recipient.trim(),previewKind,...(testCase&&previewKind!=="maintenance_reminder"?{documents:{caseId:testCase.id,order:previewKind==="documents"&&order,invoice:previewKind==="payment_reminder"||invoice}}:{})}).then(r=>setNotice(r.message)).catch(e=>setError(e.message)).finally(()=>{lock.current=false;setBusy(false);});
- }
- return <div className="panel"><h3><Mail size={18}/> {testCase?"Testunterlagen per E-Mail senden":"E-Mail-Versand"}</h3>
-  {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
-  {status?.configured?<><p>Absender: {status.from} ({status.provider==="smtp"?"SMTP":"Brevo HTTPS"}).</p><p className="subtle">Echte E-Mail mit {testCase?"gekennzeichneten Testunterlagen":"gekennzeichnetem Muster-PDF"}. Nur an eine Adresse senden, deren Inhaber dem Test zugestimmt hat. Keine echten Geschäftsvorfälle werden erstellt.</p>
-   <form onSubmit={sendTest}><fieldset disabled={busy} style={{border:0,padding:0,margin:0}}>
-   <label className="field"><span>Empfänger-E-Mail-Adresse *</span><input type="email" required maxLength={254} value={recipient} placeholder="name@beispiel.at" onChange={e=>{setRecipient(e.target.value);setConfirmed(false);setNotice("");}}/></label>
-   <label className="field" style={{margin:"12px 0"}}><span>E-Mail-Vorlage testen</span><select value={previewKind} onChange={e=>{setPreviewKind(e.target.value as Kind);setConfirmed(false);setNotice("");}}><option value="documents">Rechnung / Arbeitsbericht</option>{testCase?.invoiceLabel&&<option value="payment_reminder">Zahlungserinnerung</option>}<option value="maintenance_reminder">Wartungserinnerung</option></select></label>
-   {previewKind==="payment_reminder"&&<p>PDF-Anhang: Testrechnung {testCase?.invoiceLabel}</p>}
-   {previewKind==="maintenance_reminder"&&<p>Wartungserinnerung ohne PDF-Anhang (fiktive Daten).</p>}
-   {previewKind==="documents"&&testCase&&<><h3>PDF-Anhänge</h3><label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={order} onChange={e=>{setOrder(e.target.checked);setConfirmed(false);}}/> Test-Arbeitsbericht {testCase.orderLabel}</label>
-   {testCase.invoiceLabel&&<label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={invoice} onChange={e=>{setInvoice(e.target.checked);setConfirmed(false);}}/> Testrechnung {testCase.invoiceLabel}</label>}</>}
-   <label style={{display:"flex",gap:10,alignItems:"center",margin:"12px 0"}}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Testversand an {recipient.trim()||"die eingegebene Adresse"} bestätigen</label>
-   <button type="submit" className="btn primary" disabled={busy||!confirmed||!recipient.trim()||!!(previewKind==="documents"&&testCase&&!order&&!invoice)}><Send size={17}/> {busy?"Test-E-Mail wird versendet …":"Test-E-Mail senden"}</button></fieldset></form></>:status?<p className="subtle">Noch nicht eingerichtet. Zugangsdaten ausschließlich bei Render unter Environment hinterlegen. SMTP: MAIL_PROVIDER, MAIL_FROM, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD. Alternativ: MAIL_PROVIDER=brevo, MAIL_FROM, BREVO_API_KEY.</p>:!error?<p className="subtle">Versandkonfiguration wird geprüft …</p>:null}</div>;
+export function MailSetup(){
+ const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState("");
+ useEffect(()=>{call<Status>("status").then(setStatus).catch(e=>setError(e.message));},[]);
+ return <div className="panel"><h3><Mail size={18}/> E-Mail-Versand</h3>
+  {error&&<p className="error" role="alert">{error}</p>}
+  {status?.configured?<p>Absender: {status.from} ({status.provider==="smtp"?"SMTP":"Brevo HTTPS"}).</p>:status?<p className="subtle">Noch nicht eingerichtet. Zugangsdaten ausschließlich bei Render unter Environment hinterlegen. SMTP: MAIL_PROVIDER, MAIL_FROM, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD. Alternativ: MAIL_PROVIDER=brevo, MAIL_FROM, BREVO_API_KEY.</p>:!error?<p className="subtle">Versandkonfiguration wird geprüft …</p>:null}</div>;
 }

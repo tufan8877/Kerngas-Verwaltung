@@ -43,24 +43,7 @@ test("HTTPS provider request includes PDFs, sender, and recipient; mock only –
  }finally{globalThis.fetch=original;}
 });
 
-test("test mail validates recipient and confirmation, sends only selected test PDFs and shares cooldown",async()=>{
- const {createTestMailHandler}=await import("../server/mail-test");
- const cfg=mailConfig({MAIL_PROVIDER:"brevo",MAIL_FROM:"office@example.org",BREVO_API_KEY:"fake"})!;
- let now=1000,sends=0,loads=0;
- let status=200,result:unknown;
- const sent:import("../server/mail-transport").OutgoingMail[]=[];
- const selection={caseId:4,order:true,invoice:true};
- const res={status(n:number){status=n;return this;},json(v:unknown){result=v;return this;}} as unknown as import("express").Response;
- const handler=createTestMailHandler({config:()=>cfg,now:()=>now,loadDocuments:async(d)=>{loads++;if(d.caseId!==4)return null;assert.deepEqual(d,selection);return [{filename:"TEST-A-4.pdf",content:Buffer.from("%PDF-test")},{filename:"TEST-R-4.pdf",content:Buffer.from("%PDF-test")}];},send:async(c,m)=>{sends++;sent.push(m);assert.equal(c.from,"office@example.org");assert.match(m.subject,/Test-E-Mail/);return {messageId:"mock"};}});
- const call=async(body:unknown)=>{status=200;result=undefined;await handler({body} as import("express").Request,res);return status;};
- const request={confirmed:true,recipient:"other@example.org"};
- for(const invalid of [{confirmed:false,recipient:request.recipient},{confirmed:true},{...request,recipient:"a@example.org,b@example.org"},{...request,recipient:"a@example.org\r\nBcc: other@example.org"},{...request,subject:"spam"},{...request,invoiceId:2},{...request,documents:{...selection,order:false,invoice:false}},{...request,documents:{...selection,caseId:0}},{...request,documents:{...selection,realOrderId:5}}])assert.equal(await call(invalid),400);
- assert.equal(sends,0);assert.equal(loads,0);
- assert.equal(await call(request),200);assert.equal((result as {ok:boolean}).ok,true);assert.equal(sends,1);assert.equal(sent[0].recipient,"other@example.org");assert.equal(sent[0].attachments[0].filename,"KERNGAS-Testdokument.pdf");assert.equal(sent[0].attachments[0].content.subarray(0,4).toString(),"%PDF");
- assert.equal(await call({...request,recipient:"another@example.org",documents:selection}),429);assert.equal(sends,1);
- now+=60001;assert.equal(await call({...request,recipient:"another@example.org",documents:selection}),200);assert.equal(sends,2);assert.equal(loads,1);assert.equal(sent[1].recipient,"another@example.org");assert.deepEqual(sent[1].attachments.map(a=>a.filename),["TEST-A-4.pdf","TEST-R-4.pdf"]);
- now+=60001;assert.equal(await call({...request,documents:{...selection,caseId:999}}),404);assert.equal(sends,2);
-});
+
 
 
 test("branded emails escape user text, show verified references and use an explicit test banner",async()=>{
@@ -80,23 +63,7 @@ test("branded emails escape user text, show verified references and use an expli
  assert.match(demo.html,/TEST – ausschließlich/);
  assert.match(demo.text,/keine Zahlungsaufforderung/);
 });
-test("test mode sends branded reminder variants without production documents",async()=>{
- const {createTestMailHandler}=await import("../server/mail-test");
- const cfg=mailConfig({MAIL_PROVIDER:"brevo",MAIL_FROM:"office@example.org",BREVO_API_KEY:"fake"})!;
- let now=1000,status=200,loads=0;
- const sent:import("../server/mail-transport").OutgoingMail[]=[];
- const res={status(n:number){status=n;return this;},json(){return this;}} as unknown as import("express").Response;
- const h=createTestMailHandler({config:()=>cfg,now:()=>now,loadDocuments:async(d)=>{loads++;assert.equal(d.invoice,true);assert.equal(d.order,false);return [{filename:"TEST-R-123.pdf",content:Buffer.from("%PDF-test")}];},send:async(_c,m)=>{sent.push(m);return {messageId:"mock"};}});
- const call=async(body:unknown)=>{status=200;await h({body} as import("express").Request,res);return status};
- const req={confirmed:true,recipient:"test@example.org"};
- assert.equal(await call({...req,previewKind:"payment_reminder"}),400);
- assert.equal(await call({...req,previewKind:"maintenance_reminder",documents:{caseId:4,order:true,invoice:false}}),400);
- assert.equal(await call({...req,previewKind:"maintenance_reminder"}),200);
- assert.equal(sent[0].kind,"maintenance_reminder");assert.equal(sent[0].test,true);assert.equal(sent[0].attachments.length,0);assert.equal(loads,0);
- now+=60001;
- assert.equal(await call({...req,previewKind:"payment_reminder",documents:{caseId:4,order:false,invoice:true}}),200);
- assert.equal(sent[1].kind,"payment_reminder");assert.equal(sent[1].test,true);assert.equal(sent[1].references?.invoiceNumber,"TEST-R-123");assert.equal(loads,1);
-});
+
 
 
 test("one-time alternate recipient is confirmed and permitted only for an invoice document send",()=>{

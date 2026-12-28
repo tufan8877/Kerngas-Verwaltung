@@ -80,9 +80,9 @@ export const auditEvents=pgTable("kg_audit_events",{
  createdAt:created()
 });
 
-// Isolated demo data: intentionally no foreign keys into operational records.
+// Retired demo data: retained only to avoid dropping the existing isolated table. No runtime routes use it.
 export const testCases=pgTable("kg_test_cases",{
  id:serial("id").primaryKey(),
- data:jsonb("data").$type<import("./test-mode").TestCaseData>().notNull(),
+ data:jsonb("data").$type<Record<string,unknown>>().notNull(),
  createdAt:created()
 });

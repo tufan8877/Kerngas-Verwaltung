@@ -87,18 +87,8 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
 - Hierfür ist keine Schemaänderung erforderlich. Es werden keine bestehenden Rechnungen, Unterschriften oder Nummern umgeschrieben.
 - Mit `npm test` werden die Dokumentenregeln und bestehenden Tests ausgeführt; CI prüft sie vor dem Build.
 
-## Separater Testmodus
-- In der Navigation und in der Rechnungs-/Auftragsübersicht erreichbar.
-- Testaufträge mit Musterkunde, optionalen fiktiven Unterschriften und Arbeitsbericht
-  sowie Testrechnungen, Teilzahlungen, Storno und Löschen stehen bereit.
-- Die TEST-Nummern und die Daten liegen ausschließlich in der separaten Tabelle
-  `kg_test_cases`. Diese wird beim ersten Zugriff mit RLS angelegt (DB-Rolle benötigt
-  CREATE-/ALTER-Rechte). Kein Schema-Push und keine Änderung bestehender Datensätze
-  erforderlich.
-- Test-PDFs sind gekennzeichnet und verwenden ungültige Musterbankdaten. Testvorgänge
-  werden weder in die echte Rechnungsnummernfolge noch in Buchhaltung oder Kalender
-  übernommen. Es handelt sich um eine Simulation, nicht um einen Test sämtlicher
-  Produktionsabläufe. Bestehende echte Aufträge und Rechnungen sind nicht umklassifiziert.
+## Ehemaliger Testmodus
+Der separate Testbereich und der Test-E-Mail-Versand sind nicht mehr verfügbar. Die isolierte Tabelle `kg_test_cases` bleibt unverändert erhalten; es werden keine Test- oder Geschäftsdaten gelöscht. Die produktive Rechnungsnummernfolge, Buchhaltung und der reguläre Versand bleiben unverändert.
 
 ## Verschlüsselte Datensicherungen (Phase 2)
 - Unter **Datenbankverwaltung → Datensicherung und Wiederherstellung** kann ein
@@ -161,12 +151,9 @@ rechtsverbindliche Abwicklung von Geschäftsvorfällen freigegeben.
   einrichten; vor Produktivbetrieb Datenschutz/AV-Vertrag und Kosten prüfen.
   Eingehende Antworten gehen an das eigene Firmenpostfach.
   Die Zustellbarkeit wird nicht garantiert; SPF/DKIM/DMARC des gewählten
-  Anbieters prüfen. Test zuerst mit einem eigenen Testkunden und eigener
-  E-Mail-Adresse, nicht mit echten Kundendaten.
+  Anbieters prüfen. Der separate Test-E-Mail-Versand wurde entfernt.
 - Links: https://render.com/docs/outbound-connections ,
   https://developers.brevo.com/reference/send-transac-email .
 - Kein Schema-Push erforderlich. Die Tests simulieren den HTTPS-Anbieter,
   sie versenden keine echte E-Mail. Live-Konfiguration und Versandtest stehen aus.
 
-### Test-E-Mail
-Unter **Testmodus** und **Einstellungen → E-Mail-Versand** kann der Administrator nach Bestätigung eine Test-E-Mail mit einem klar markierten Muster-PDF an eine frei eingegebene, einzelne E-Mail-Adresse senden. Die Firmenadresse ist vorausgefüllt. Nach Öffnen eines Testauftrags können dessen Test-Arbeitsbericht, Testrechnung oder beide als PDF versendet werden. Die Dokumente stammen ausschließlich aus der isolierten Testtabelle; echte Kundendokumente bleiben ausgeschlossen. Test-E-Mails werden tatsächlich versendet. Pro laufender Serverinstanz ist höchstens ein Versuch pro Minute erlaubt; bei unklarem Versandstatus Postfach und Anbieterprotokoll prüfen.
