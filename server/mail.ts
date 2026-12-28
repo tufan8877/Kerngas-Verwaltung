@@ -6,7 +6,7 @@ import {db} from "./db";
 import {customers,orders,devices,invoices,invoiceItems,payments,contracts,auditEvents} from "../shared/schema";
 import {makeOrderPdf,makeInvoicePdf} from "./pdf";
 import {invoiceServiceInfo} from "../shared/document-guards";
-import {mailSchema,fingerprint,priorMailDecision,parseMailLog,validRealInvoice,validRealOrder,type MailLog,type MailInput} from "./mail-format";
+import {mailSchema,fingerprint,priorMailDecision,parseMailLog,validRealInvoice,validRealOrder,recipientAllowed,type MailLog,type MailInput} from "./mail-format";
 import {mailConfig,mailPublicStatus,sendCustomerMail} from "./mail-transport";
 import {createTestMailHandler} from "./mail-test";
 import {loadTestMailDocuments} from "./test-mode";
@@ -17,7 +17,7 @@ const wrap=(f:(req:Request,res:Response)=>Promise<unknown>)=>async(req:Request,r
 const now=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Vienna"});
 async function makeAttachments(p:MailInput){
  const [c]=await db.select().from(customers).where(eq(customers.id,p.customerId));
- if(!c||!c.email||c.email.trim().toLowerCase()!==p.recipient.toLowerCase())throw new MailError("Die E-Mail-Adresse stimmt nicht mit der gespeicherten Kundenadresse überein. Bitte Kundenakte prüfen.");
+ if(!c)throw new MailError("Kunde nicht gefunden.",404);
  const files:{filename:string;content:Buffer}[]=[];
  const references:MailReferences={customerNumber:customerNumber(c)};
  const i=p.invoiceId?(await db.select().from(invoices).where(eq(invoices.id,p.invoiceId)))[0]:undefined;
@@ -25,6 +25,7 @@ async function makeAttachments(p:MailInput){
  if(p.invoiceId&&(!i||i.customerId!==c.id||!validRealInvoice(i)))throw new MailError("Nur ausgestellte, echte Rechnungen dieses Kunden dürfen versendet werden.");
  if(p.orderId&&(!o||o.customerId!==c.id||!validRealOrder(o)))throw new MailError("Dieser Arbeitsbericht kann nicht versendet werden.");
  if(i&&o&&i.orderId!==o.id)throw new MailError("Rechnung und Arbeitsbericht gehören nicht zum selben Auftrag.");
+ if(!recipientAllowed(p,c.email))throw new MailError("Abweichende Empfängeradresse nur bei ausgewählter Rechnung und ausdrücklicher Versandbestätigung zulässig. Die Kundenakte bleibt unverändert.");
  if(i){
   const ps=await db.select().from(payments).where(eq(payments.invoiceId,i.id));
   if(p.kind==="payment_reminder"&&(i.status!=="issued"||!i.dueOn||i.dueOn>=now()||i.grossCents-ps.reduce((s,x)=>s+x.amountCents,0)<=0))throw new MailError("Zahlungserinnerung nur bei überfälliger, offener Rechnung möglich.");
