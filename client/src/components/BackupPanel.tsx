@@ -1,7 +1,7 @@
 import {useState,useRef,type FormEvent} from "react";
 import {Download,ShieldCheck,HardDrive,AlertTriangle,Upload,LockKeyhole} from "lucide-react";
 
-const labels:Record<string,string>={kg_customers:"Kunden",kg_devices:"Gasgeräte",kg_orders:"Serviceaufträge / Arbeitsberichte",kg_contracts:"Wartungsverträge",kg_invoices:"Rechnungen",kg_invoice_items:"Rechnungspositionen",kg_invoice_sequences:"Nummernkreise",kg_payments:"Zahlungen",kg_expenses:"Ausgaben",kg_settings:"Firmeneinstellungen",kg_attachments:"Dokumente",kg_audit_events:"Änderungsprotokoll"};
+const labels:Record<string,string>={kg_customers:"Kunden",kg_devices:"Gasgeräte",kg_orders:"Serviceaufträge / Arbeitsberichte",kg_contracts:"Wartungsplanung",kg_invoices:"Rechnungen",kg_invoice_items:"Rechnungspositionen",kg_invoice_sequences:"Nummernkreise",kg_payments:"Zahlungen",kg_expenses:"Ausgaben",kg_settings:"Firmeneinstellungen",kg_attachments:"Dokumente",kg_audit_events:"Änderungsprotokoll"};
 type Preview={createdAt:string;counts:Record<string,number>;fileCount:number;targetEmpty:boolean};
 const phrase="LEERE DATENBANK WIEDERHERSTELLEN";
 async function responseError(r:Response){const d=await r.json().catch(()=>({}));return new Error(d.message||"Vorgang fehlgeschlagen ("+r.status+").");}

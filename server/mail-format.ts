@@ -9,7 +9,7 @@ export const mailSchema=z.object({
  subject:z.string().trim().min(1).max(180).refine(v=>!/[\r\n\x00]/.test(v)),
  body:z.string().trim().min(1).max(10000).refine(v=>!v.includes("\x00")),
  requestId:z.string().uuid(),resend:z.boolean().default(false),confirmed:z.literal(true),alternateRecipientConfirmed:z.boolean().default(false)
-}).strict().refine(v=>v.kind==="documents"?(!!(v.invoiceId||v.orderId)&&!v.contractId&&!v.deviceId):v.kind==="payment_reminder"?(!!v.invoiceId&&!v.orderId&&!v.contractId&&!v.deviceId):(!!v.contractId!==!!v.deviceId)&&!v.invoiceId&&!v.orderId,{message:"Ungültige Dokumentauswahl."}).refine(v=>!v.alternateRecipientConfirmed||canEditMailRecipient(v),{message:"Abweichende Empfänger sind nur beim Rechnungsversand oder bei Wartungsvertragserinnerungen zulässig."});
+}).strict().refine(v=>v.kind==="documents"?(!!(v.invoiceId||v.orderId)&&!v.contractId&&!v.deviceId):v.kind==="payment_reminder"?(!!v.invoiceId&&!v.orderId&&!v.contractId&&!v.deviceId):(!!v.contractId!==!!v.deviceId)&&!v.invoiceId&&!v.orderId,{message:"Ungültige Dokumentauswahl."}).refine(v=>!v.alternateRecipientConfirmed||canEditMailRecipient(v),{message:"Abweichende Empfänger sind nur beim Rechnungsversand oder bei Wartungserinnerungen aus der Wartungsplanung zulässig."});
 export type MailInput=z.infer<typeof mailSchema>;
 // An alternative address is per send only. The caller must pass a validated
 // request and verify that the invoice (and any report) or active contract belongs to this customer.

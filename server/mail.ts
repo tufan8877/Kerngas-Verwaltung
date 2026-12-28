@@ -24,7 +24,7 @@ async function makeAttachments(p:MailInput){
  if(p.invoiceId&&(!i||i.customerId!==c.id||!validRealInvoice(i)))throw new MailError("Nur ausgestellte, echte Rechnungen dieses Kunden dürfen versendet werden.");
  if(p.orderId&&(!o||o.customerId!==c.id||!validRealOrder(o)))throw new MailError("Dieser Arbeitsbericht kann nicht versendet werden.");
  if(i&&o&&i.orderId!==o.id)throw new MailError("Rechnung und Arbeitsbericht gehören nicht zum selben Auftrag.");
- if(!recipientAllowed(p,c.email))throw new MailError("Abweichende Empfängeradresse nur beim Rechnungsversand oder bei Wartungsvertragserinnerungen und mit ausdrücklicher Versandbestätigung zulässig. Die Kundenakte bleibt unverändert.");
+ if(!recipientAllowed(p,c.email))throw new MailError("Abweichende Empfängeradresse nur beim Rechnungsversand oder bei Wartungserinnerungen aus der Wartungsplanung und mit ausdrücklicher Versandbestätigung zulässig. Die Kundenakte bleibt unverändert.");
  if(i){
   const ps=await db.select().from(payments).where(eq(payments.invoiceId,i.id));
   if(p.kind==="payment_reminder"&&(i.status!=="issued"||!i.dueOn||i.dueOn>=now()||i.grossCents-ps.reduce((s,x)=>s+x.amountCents,0)<=0))throw new MailError("Zahlungserinnerung nur bei überfälliger, offener Rechnung möglich.");
@@ -42,8 +42,8 @@ async function makeAttachments(p:MailInput){
   references.orderNumber=number;
   files.push({filename:pdfName("Arbeitsbericht-",number),content:Buffer.from(await makeOrderPdf({...o,reportNumber:number},c,d))});
  }
- if(p.contractId){const [contract]=await db.select().from(contracts).where(eq(contracts.id,p.contractId));if(!contract||contract.customerId!==c.id||contract.status!=="active")throw new MailError("Nur aktive Wartungsverträge dieses Kunden können erinnert werden.");references.contractLabel=contract.title;}
- if(p.deviceId){const [device]=await db.select().from(devices).where(eq(devices.id,p.deviceId));if(!device||device.customerId!==c.id||!device.nextServiceOn||device.nextServiceOn>maintenanceLimit(now()))throw new MailError("Nur fällige Geräte dieses Kunden können erinnert werden.");const active=await db.select({id:contracts.id}).from(contracts).where(and(eq(contracts.deviceId,device.id),eq(contracts.customerId,c.id),eq(contracts.status,"active")));if(active.length)throw new MailError("Für dieses Gerät besteht ein aktiver Wartungsvertrag. Bitte die Vertragserinnerung verwenden.");references.deviceLabel=deviceTitle(device);}
+ if(p.contractId){const [contract]=await db.select().from(contracts).where(eq(contracts.id,p.contractId));if(!contract||contract.customerId!==c.id||contract.status!=="active")throw new MailError("Nur aktive Wartungserinnerungen dieses Kunden können versendet werden.");references.contractLabel=contract.title;}
+ if(p.deviceId){const [device]=await db.select().from(devices).where(eq(devices.id,p.deviceId));if(!device||device.customerId!==c.id||!device.nextServiceOn||device.nextServiceOn>maintenanceLimit(now()))throw new MailError("Nur fällige Geräte dieses Kunden können erinnert werden.");const active=await db.select({id:contracts.id}).from(contracts).where(and(eq(contracts.deviceId,device.id),eq(contracts.customerId,c.id),eq(contracts.status,"active")));if(active.length)throw new MailError("Für dieses Gerät besteht bereits eine aktive Wartungserinnerung. Bitte die Wartungsplanung verwenden.");references.deviceLabel=deviceTitle(device);}
  if(files.reduce((s,f)=>s+f.content.length,0)>10*1024*1024)throw new MailError("PDF-Anhänge überschreiten 10 MB.",413);
  return {files,references};
 }
