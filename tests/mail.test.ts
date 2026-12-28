@@ -125,14 +125,14 @@ test("approved customer-facing texts are personalized and maintenance is a non-c
  assert.equal(body,"Guten Tag Alex Müller,\n\nanbei übermitteln wir Ihnen die Unterlagen zu Ihrem Serviceeinsatz.\n\nBei Rückfragen stehen wir Ihnen gerne zur Verfügung.\n\nVielen Dank für Ihr Vertrauen in KERNGAS.");
  const reminder=defaultMailBody({kind:"maintenance_reminder",customerName:"Alex Müller",contractLabel:"Wartungsvertrag intern",due:"2099-01-27"});
  assert.match(reminder,/^Guten Tag Alex Müller,/);
- assert.match(reminder,/gemäß unseren Serviceunterlagen steht die nächste Überprüfung Ihrer Gastherme am 27\.01\.2099 bevor/);
+ assert.match(reminder,/gemäß unseren Serviceunterlagen steht die nächste Überprüfung Ihres Gasgeräts am 27\.01\.2099 bevor/);
  assert.match(reminder,/Zur Sicherstellung eines zuverlässigen und sicheren Gerätebetriebs/);
  assert.match(reminder,/Für eine Terminvereinbarung sowie bei weiteren Fragen stehen wir Ihnen gerne zur Verfügung/);
  assert.doesNotMatch(reminder,/Wartungsvertrag|freundlich daran erinnern/);
- assert.equal(defaultMailSubject("maintenance_reminder"),"KERNGAS | Erinnerung an Ihre nächste Thermenüberprüfung");
+ assert.equal(defaultMailSubject("maintenance_reminder"),"KERNGAS | Erinnerung an Ihre nächste Gasgeräteüberprüfung");
  const old=defaultMailBody({kind:"maintenance_reminder",customerName:"Alex Müller",due:"2000-01-01"});
- assert.match(old,/war die nächste Überprüfung Ihrer Gastherme für den 01\.01\.2000 vorgesehen/);
- assert.match(defaultMailBody({kind:"maintenance_reminder",due:"–"}),/Ihrer Gastherme bevor/);
+ assert.match(old,/war die nächste Überprüfung Ihres Gasgeräts für den 01\.01\.2000 vorgesehen/);
+ assert.match(defaultMailBody({kind:"maintenance_reminder",due:"–"}),/Ihres Gasgeräts bevor/);
  const design=renderMail({kind:"maintenance_reminder",body:reminder,filenames:[],references:{customerNumber:"K-00001",contractLabel:"Wartungsvertrag intern"}});
  assert.match(design.html,/K-00001/);assert.doesNotMatch(design.html,/Wartungsvertrag/);assert.doesNotMatch(design.text,/Wartungsvertrag/);
  assert.equal((design.text.match(/Mit freundlichen Grüßen/g)||[]).length,1);
