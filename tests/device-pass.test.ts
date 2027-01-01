@@ -131,3 +131,17 @@ test("maintenance cards and exact measurement values render, material and remark
  const cards=renderToStaticMarkup(React.createElement(MaintenanceOverview,{maintenance:{lastOn:"2026-12-29",nextOn:"2027-12-29"}}));
  assert.match(cards,/Letzte Wartung/);assert.match(cards,/29.12.2026/);assert.match(cards,/29.12.2027/);
 });
+
+test("access details and multiline access credentials stay private, technical text is unchanged",async()=>{
+ const {automaticTechnicalText}=await import("../shared/device-pass");
+ const context={name:"Max Mustermann",street:"Musterstraße 12"};
+ const privateLines=["Schlüssel liegt im Briefkasten.","Lisa Beispiel holt den Schlüssel.","Türcode 1234","Haustür-Code: 2468","Zugangscode:\n7890","Schlüssel:\nbei Lisa Beispiel","Schlüssel liegt\nunter der Matte","Kennwort: XYabc","Wohnungstür unversperrt","Schluessel bei Nachbar hinterlegt","Zutritt über den Innenhof"];
+ const safe="Zündelektrode, Art.-Nr. 1181097\nSchlüsselweite 13 mm\nFehlercode F.28\nCode: F.28\nPIN-Stecker an der Platine geprüft\nDichtung erneuert";
+ for(const line of privateLines)assert.equal(automaticTechnicalText(line,context),undefined,line);
+ assert.equal(automaticTechnicalText(safe,context),safe);
+ assert.equal(automaticTechnicalText("Dichtung erneuert\nTürcode:\n1234\nZündelektrode erneuert",context),"Dichtung erneuert\nZündelektrode erneuert");
+ const entry=projectService({...order,privacyContext:context,workDone:"Schlüssel liegt im Briefkasten.\nElektrode erneuert",findings:"Zugangscode: 4567\nGerät läuft einwandfrei",materialNotes:safe+"\nLisa Beispiel holt den Schlüssel."},null,"2027-01-01")!;
+ assert.equal(entry.material,safe);assert.equal(entry.remarks,"Gerät läuft einwandfrei\nElektrode erneuert");
+ const serialized=JSON.stringify(entry);assert.doesNotMatch(serialized,/Briefkasten|Lisa Beispiel|4567|Zugangscode/);
+ const ui=readFileSync(new URL("../client/src/App.tsx",import.meta.url),"utf8");assert.match(ui,/Datenschutz beim QR-Gerätepass/);assert.match(ui,/Der automatische Filter kann nicht alle privaten Angaben erkennen/);
+});

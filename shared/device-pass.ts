@@ -46,13 +46,28 @@ export function safeSupplement(value:unknown):Supplement{const p=supplementSchem
  // Only suppress lines with concrete indications of personal or commercial data.
 const personalLine=/(?:\b(?:kundennummer|kundenname|kontaktperson|ansprechpartner|ansprechpartnerin|telefon(?:nummer)?|handy(?:nummer)?|anschrift|adresse|e-mail|email|iban|bic|unterschrift|seriennummer|auftragsnummer|rechnungsnummer|bankverbindung|geburtsdatum)\b|\b(?:Herr|Frau|Familie)\s+\S+|\b(?:[A-Za-zÀ-ÖØ-öø-ÿ.-]+(?:straße|strasse|gasse|platz|weg|allee)|(?:Stiege|Tür|Top|Wohnung))\s*\d+|\b(?:[A-Z]{2}\d{2})(?:[ -]?\d){11,}|(?:\+\d{1,3}|00\d{2,3})[ /()-]*\d(?:[ /()-]*\d){6,}|\b0\d{2,5}[ /()-]+\d(?:[ /()-]*\d){5,}|\bK-\d+|\b(?:rechnung|zahlung|preis|kosten|bezahlt)\s*[:=]|€|@|https?:\/\/|\bwww\.)/i;
 const potentialName=/(?:\b(?:bei|an|mit|von|für|durch|laut|getauscht|gewechselt|erneuert|informiert)\s+[A-ZÄÖÜ][a-zäöüß-]{2,}\s+[A-ZÄÖÜ][a-zäöüß-]{2,}(?=[.,;]|$))/;
+// Building/access information is not part of appliance service history. Avoid a technical
+// vocabulary whitelist: ordinary repair terminology, part numbers and fault codes stay intact.
+const accessCredential=/(?:\b(?:haus(?:tür|tuer)?|wohnung(?:s)?(?:tür|tuer)?|tür|tuer|tor|lift|eingang(?:s)?|zugang(?:s)?|zutritt(?:s)?|alarm|garagen?|schlüssel|schluessel|tresor|schloss|briefkasten|klingel)[ -]*(?:code|pin|passwort|kennwort|kombination)\b|\b(?:passwort|kennwort|passcode|zugangsdaten|türöffnungscode|tueröffnungscode|türöffnercode|tueröffnercode|codewort)\b|\bpin\s*[:=]\s*\S|\bcode\s*[:=]\s*\d{3,}\b|\b(?:pin|code)\s+\d{3,}\b|\bcode\s+(?:für|fuer|zur|zum|vom|bei)\s+(?:die |den |das )?(?:haustür|haustuer|tür|tuer|haus|zugang|eingang|schlüsselbox|schluesselbox|tresor|garage|alarm)\b)/i;
+const accessLocation=/(?:\b(?:briefkasten|fußmatte|fussmatte|schlüssel(?:box|tresor|safe|depot|versteck|übergabe|uebergabe)|schluessel(?:box|tresor|safe|depot|versteck|übergabe|uebergabe))\b|\b(?:haus|wohnungs|tür|tuer)?schl(?:ü|ue)ssel\b.{0,90}\b(?:liegt|befindet|hinterlegt|deponiert|versteckt|hängt|haengt|steckt|abholen|holen|abgegeben|abgelegt|übergeben|uebergeben|bei(?:m)?|unter|neben|im|in der|zu finden|erhältlich)\b|\b(?:holt|hole|abholen|hinterlegt|versteckt|deponiert|übergibt|uebergibt|bringt|abgegeben|abgelegt)\b.{0,80}\b(?:haus|wohnungs|tür|tuer)?schl(?:ü|ue)ssel\b|\b(?:haus|wohnungs|tür|tuer)?schl(?:ü|ue)ssel\s*[:=]|\b(?:haustür|haustuer|wohnungstür|wohnungstuer|eingang|haustor|wohnung)\b.{0,45}\b(?:unversperrt|ungesperrt|offen lassen|nicht versperren|nicht absperren|nicht abgeschlossen|nicht verriegelt)\b|\b(?:zugang|zutritt)\s+(?:über|ueber|durch|via|bei|mit)\b)/i;
+const unfinishedAccess=/(?:\b(?:pin|passwort|kennwort|passcode|zugangsdaten|schl(?:ü|ue)ssel|zugang|zutritt|schl(?:ü|ue)sselbox|(?:haus(?:tür|tuer)?|wohnung(?:s)?(?:tür|tuer)?|tür|tuer|tor|lift|eingang(?:s)?|zugang(?:s)?|zutritt(?:s)?|alarm|garagen?|schlüssel|schluessel|tresor|schloss|briefkasten|klingel)[ -]*(?:code|pin|passwort|kennwort|kombination))\s*[:=]\s*$|\b(?:schl(?:ü|ue)ssel|zugang|zutritt)\b.{0,45}\b(?:liegt|befindet|hinterlegt|deponiert|versteckt)\s*$)/i;
 export function automaticTechnicalText(value:unknown,customer:Record<string,unknown>):string|undefined{
  if(typeof value!=="string")return undefined;
  // Keep original punctuation, line breaks, unfamiliar technical words and spelling.
  // Avoid silently suppressing material on the basis of a vocabulary or length list.
  const lines=value.replace(/\r\n?/g,"\n").split("\n");
+ let skipAccessContinuation=false;
  const visible=lines.filter(line=>{
   const normalized=line.normalize("NFKC");
+  if(skipAccessContinuation&&normalized.trim()){
+   skipAccessContinuation=false;
+   // An access label on its own can introduce a code or location on the next line.
+   return false;
+  }
+  if(accessCredential.test(normalized)||accessLocation.test(normalized)||unfinishedAccess.test(normalized)){
+   skipAccessContinuation=unfinishedAccess.test(normalized);
+   return false;
+  }
   if(privatePattern.test(normalized)||personalLine.test(normalized)||potentialName.test(normalized)||hasKnownCustomerData(normalized,customer))return false;
   return true;
  }).join("\n").replace(/\n{3,}/g,"\n\n").trim();
