@@ -36,3 +36,16 @@ test("public endpoint registered before authentication, administration after it;
  const migration=readFileSync(new URL("../server/device-pass-db.ts",import.meta.url),"utf8");assert.match(migration,/ENABLE ROW LEVEL SECURITY/);assert.match(migration,/REVOKE ALL ON TABLE kg_pass_private\.kg_device_passes FROM anon/);assert.match(migration,/ON DELETE CASCADE/);
  const publicHandler=readFileSync(new URL("../server/device-pass.ts",import.meta.url),"utf8").split("export function registerAdminDevicePass")[0];assert.match(publicHandler,/WHERE token=\$1 AND enabled=1/);assert.doesNotMatch(publicHandler,/SELECT \*/);assert.match(publicHandler,/noindex, nofollow, noarchive/);
 });
+
+test("separately approved material and remarks appear with corrected service date, original report stays private",async()=>{
+ const {supplementSchema,hasKnownCustomerData}=await import("../shared/device-pass");
+ const supplement={parts:["Zündelektrode"],works:["Bauteilwechsel"],material:"Zündelektrode, Art.-Nr. 1181097, 1 Stück",remarks:"Elektrode erneuert, anschließend Funktionsprüfung dokumentiert.",performedOn:"2026-12-30"};
+ assert.ok(supplementSchema.safeParse(supplement).success);
+ const publicEntry=projectService(order,supplement,"2027-01-01")!;assert.equal(publicEntry.date,"2026-12-30");assert.equal(publicEntry.material,supplement.material);assert.equal(publicEntry.remarks,supplement.remarks);assert.ok(!JSON.stringify(publicEntry).includes("private@example.com"));
+ assert.ok(!supplementSchema.safeParse({...supplement,remarks:"Kontakt private@example.com"}).success);
+ assert.ok(!supplementSchema.safeParse({...supplement,material:"Frau Mustermann"}).success);
+ assert.ok(hasKnownCustomerData("Rückmeldung an Mustermann",{name:"Max Mustermann",street:"Teststraße 15"}));
+ assert.ok(hasKnownCustomerData("Teststraße",{name:"Max Mustermann",street:"Teststraße 15"}));
+ assert.ok(!hasKnownCustomerData(supplement.material,{name:"Max Mustermann",street:"Teststraße 15"}));
+ assert.deepEqual(safeSupplement({parts:[],works:[],remarks:"private@example.com"}),{parts:[],works:[]});
+});
