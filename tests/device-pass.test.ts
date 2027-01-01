@@ -50,7 +50,7 @@ test("separately approved material and remarks appear with corrected service dat
  assert.deepEqual(safeSupplement({parts:[],works:[],remarks:"private@example.com"}),{parts:[],works:[]});
 });
 
-test("report material and remarks appear automatically without an additional entry; mixed private lines fail closed",()=>{
+test("report material and remarks appear automatically without an additional entry; private lines are suppressed",()=>{
  const source={...order,privacyContext:{name:"Anna Mustermann",street:"Musterstraße 12",phone:"0676 1234567",email:"anna@example.com",technician:"Max Prüfer",order_number:"202612290001",serial_number:"123456789"},materialNotes:"1x Zündelektrode, Art.-Nr. 1181097\nBrennerdichtung erneuert\nAdresse Musterstraße 12",findings:"Elektrode defekt, erneuert.\nBei Anna Mustermann ausgetauscht\nZündkabel getauscht Peter Müller\nKontakt anna@example.com",workDone:"Technische Überprüfung – Gerät: Anna Mustermann\n\nWartungsarbeiten:\n- Zünd- und Hauptbrenner gereinigt – durchgeführt\n\nMängel / Beanstandungen:\nWärmetauscher verschmutzt\n\nWeitere Arbeiten / Hinweise:\nZündelektrode ausgetauscht und Funktionsprüfung durchgeführt\n\nAbschließende Beurteilung:\nVertraulich\n\nErgänzende Beurteilung / Maßnahmen:\nGerät läuft wieder einwandfrei."};
  const p=projectService(source,null,"2027-01-01")!;
  assert.equal(p.material,"1x Zündelektrode, Art.-Nr. 1181097\nBrennerdichtung erneuert");
@@ -60,4 +60,24 @@ test("report material and remarks appear automatically without an additional ent
  assert.equal(updated.material,"Umwälzpumpe getauscht");assert.equal(updated.date,"2026-12-29");
  assert.equal(projectService({...source,materialNotes:"Anna Mustermann"},null,"2027-01-01")?.material,undefined);
  const ui=readFileSync(new URL("../client/src/components/DevicePass.tsx",import.meta.url),"utf8");assert.doesNotMatch(ui,/SupplementEditor|Als Vorlage übernehmen|Technische Angaben freigeben und speichern/);
+});
+
+test("the original material/remarks field is copied verbatim even with unfamiliar technical terms and part identifiers",()=>{
+ const source={...order,privacyContext:{name:"Max Mustermann",street:"Musterstraße 12",email:"private@example.com",phone:"0676 1234567",technician:"Leo Prüfer"},workDone:"",findings:"3-Wege-Umschaltventil hängt beim Umschalten. Fehler F.75 nach Reset verschwunden.",materialNotes:"Material: 1x Hydraulik-Kartusche VCW 123/ABC-990\nMembransatz XY-782 montiert, danach Probelauf.\nBemerkung: beim zweiten Start kein Fehler mehr.\nMax Mustermann\nAdresse: Musterstraße 12"};
+ const entry=projectService(source,null,"2027-01-01")!;
+ assert.equal(entry.material,"Material: 1x Hydraulik-Kartusche VCW 123/ABC-990\nMembransatz XY-782 montiert, danach Probelauf.\nBemerkung: beim zweiten Start kein Fehler mehr.");
+ assert.equal(entry.remarks,source.findings);
+ assert.ok(!JSON.stringify(entry).includes("Mustermann"));assert.ok(!JSON.stringify(entry).includes("Musterstraße"));
+});
+
+test("the public history renders the actual combined material and remarks field even for demo text",async()=>{
+ const React=(await import("react")).default;
+ const {renderToStaticMarkup}=await import("react-dom/server");
+ const {Historie}=await import("../client/src/components/DevicePass");
+ const entry=projectService({...order,privacyContext:{name:"Test Kunde"},workDone:"",findings:"Test Befund",materialNotes:"Test Material: Spezialdichtung QX-7. Bemerkung: getauscht."},null,"2027-01-01")!;
+ const html=renderToStaticMarkup(React.createElement(Historie,{entries:[entry]}));
+ assert.match(html,/Material \/ Bemerkungen/);
+ assert.match(html,/Test Material: Spezialdichtung QX-7. Bemerkung: getauscht./);
+ assert.match(html,/Test Befund/);
+ assert.match(html,/29.12.2026/);
 });

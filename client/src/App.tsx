@@ -39,7 +39,7 @@ const configs:Record<Kind,{title:string;fields:F[];columns:[string,string][];end
  {key:"scheduledOn",label:"Termin",type:"date"},{key:"arrivalFrom",label:"Ankunft von",type:"time"},{key:"arrivalTo",label:"Ankunft bis",type:"time"},{key:"status",label:"Status",type:"select",options:[["open","Offen"],["in_progress","In Arbeit"],["done","Erledigt"],["cancelled","Storniert"]]},
  {key:"technician",label:"Techniker"},{key:"laborMinutes",label:"Arbeitszeit (Minuten)",type:"number"},
  {key:"description",label:"Auftragsbeschreibung",type:"textarea"},{key:"findings",label:"Befund / Messwerte",type:"textarea"},
- {key:"workDone",label:"Durchgeführte Arbeiten",type:"textarea"},{key:"materialNotes",label:"Material / Hinweise",type:"textarea"},
+ {key:"workDone",label:"Durchgeführte Arbeiten",type:"textarea"},{key:"materialNotes",label:"Material / Bemerkungen",type:"textarea"},
  {key:"customerSignature",label:"Unterschrift Kunde",type:"signature"},{key:"technicianSignature",label:"Unterschrift Techniker",type:"signature"}]},
  contracts:{title:"Wartungsplanung",endpoint:"/contracts",columns:[["customerId","Kunde"],["title","Bezeichnung"],["nextDueOn","Nächste Überprüfung"],["feeGrossCents","Preis"],["status","Status"]],
  fields:[{key:"customerId",label:"Kunde",type:"customer",required:true},{key:"deviceId",label:"Gerät",type:"device"},
