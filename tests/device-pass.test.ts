@@ -49,3 +49,15 @@ test("separately approved material and remarks appear with corrected service dat
  assert.ok(!hasKnownCustomerData(supplement.material,{name:"Max Mustermann",street:"Teststraße 15"}));
  assert.deepEqual(safeSupplement({parts:[],works:[],remarks:"private@example.com"}),{parts:[],works:[]});
 });
+
+test("report material and remarks appear automatically without an additional entry; mixed private lines fail closed",()=>{
+ const source={...order,privacyContext:{name:"Anna Mustermann",street:"Musterstraße 12",phone:"0676 1234567",email:"anna@example.com",technician:"Max Prüfer",order_number:"202612290001",serial_number:"123456789"},materialNotes:"1x Zündelektrode, Art.-Nr. 1181097\nBrennerdichtung erneuert\nAdresse Musterstraße 12",findings:"Elektrode defekt, erneuert.\nBei Anna Mustermann ausgetauscht\nZündkabel getauscht Peter Müller\nKontakt anna@example.com",workDone:"Technische Überprüfung – Gerät: Anna Mustermann\n\nWartungsarbeiten:\n- Zünd- und Hauptbrenner gereinigt – durchgeführt\n\nMängel / Beanstandungen:\nWärmetauscher verschmutzt\n\nWeitere Arbeiten / Hinweise:\nZündelektrode ausgetauscht und Funktionsprüfung durchgeführt\n\nAbschließende Beurteilung:\nVertraulich\n\nErgänzende Beurteilung / Maßnahmen:\nGerät läuft wieder einwandfrei."};
+ const p=projectService(source,null,"2027-01-01")!;
+ assert.equal(p.material,"1x Zündelektrode, Art.-Nr. 1181097\nBrennerdichtung erneuert");
+ assert.equal(p.remarks,"Elektrode defekt, erneuert.\nWärmetauscher verschmutzt\nZündelektrode ausgetauscht und Funktionsprüfung durchgeführt\nGerät läuft wieder einwandfrei.");
+ assert.ok(!JSON.stringify(p).includes("Mustermann"));assert.ok(!JSON.stringify(p).includes("Müller"));assert.ok(!JSON.stringify(p).includes("Vertraulich"));
+ const updated=projectService({...source,materialNotes:"Umwälzpumpe getauscht"},null,"2027-01-01")!;
+ assert.equal(updated.material,"Umwälzpumpe getauscht");assert.equal(updated.date,"2026-12-29");
+ assert.equal(projectService({...source,materialNotes:"Anna Mustermann"},null,"2027-01-01")?.material,undefined);
+ const ui=readFileSync(new URL("../client/src/components/DevicePass.tsx",import.meta.url),"utf8");assert.doesNotMatch(ui,/SupplementEditor|Als Vorlage übernehmen|Technische Angaben freigeben und speichern/);
+});

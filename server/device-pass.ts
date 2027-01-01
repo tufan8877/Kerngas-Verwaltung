@@ -3,12 +3,15 @@ import {randomBytes} from "node:crypto";
 import {z} from "zod";
 import {pool} from "./db";
 import {ensureDevicePassTable} from "./device-pass-db";
-import {passTokenPattern,projectService,publicDeviceSchema,supplementSchema,safeSupplement,hasKnownCustomerData,type PublicPass,type OrderProjectionInput} from "../shared/device-pass";
+import {passTokenPattern,projectService,publicDeviceSchema,type PublicPass,type OrderProjectionInput} from "../shared/device-pass";
 import {viennaDate} from "../shared/dashboard";
 const id=(value:string)=>/^\d{1,10}$/.test(value)&&Number(value)>0&&Number(value)<2147483647?Number(value):null;
 const unknownPass=(res:Response)=>res.status(404).json({message:"Dieser Gerätepass ist nicht verfügbar."});
 const wrap=(f:(req:Request,res:Response)=>Promise<unknown>)=>(req:Request,res:Response,next:NextFunction)=>void f(req,res).catch(e=>{if(e instanceof z.ZodError)return res.status(400).json({message:"Bitte technische Angaben prüfen."});next(e);});
-const selectOrders=`SELECT id,type,status,scheduled_on::text AS "scheduledOn",(created_at AT TIME ZONE 'Europe/Vienna')::date::text AS "createdOn",work_done AS "workDone" FROM public.kg_orders WHERE device_id=$1 AND status='done' ORDER BY COALESCE(scheduled_on,(created_at AT TIME ZONE 'Europe/Vienna')::date) DESC,id DESC`;
+const selectOrders=`SELECT o.id,o.type,o.status,o.scheduled_on::text AS "scheduledOn",(o.created_at AT TIME ZONE 'Europe/Vienna')::date::text AS "createdOn",o.work_done AS "workDone",o.material_notes AS "materialNotes",o.findings,
+ jsonb_build_object('name',c.name,'company_name',c.company_name,'street',c.street,'email',c.email,'phone',c.phone,'technician',o.technician,'serial_number',d.serial_number,'order_number',o.number) AS "privacyContext"
+ FROM public.kg_orders o JOIN public.kg_customers c ON c.id=o.customer_id JOIN public.kg_devices d ON d.id=o.device_id AND d.customer_id=o.customer_id
+ WHERE o.device_id=$1 AND o.status='done' ORDER BY COALESCE(o.scheduled_on,(o.created_at AT TIME ZONE 'Europe/Vienna')::date) DESC,o.id DESC`;
 async function readHistory(deviceId:number,supplements:Record<string,unknown>){
  const {rows}=await pool.query<OrderProjectionInput>(selectOrders,[deviceId]);const today=viennaDate();
  return rows.map(order=>({orderId:order.id,entry:projectService(order,supplements?.[String(order.id)],today)})).filter((r):r is {orderId:number;entry:NonNullable<typeof r.entry>}=>r.entry!==null);
@@ -51,19 +54,5 @@ export function registerAdminDevicePass(app:Express){
  app.delete("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();
   await pool.query("UPDATE kg_pass_private.kg_device_passes SET enabled=0 WHERE device_id=$1",[n]);res.json({ok:true});
- }));
- app.put("/api/device-passes/:id/supplements/:orderId",wrap(async(req,res)=>{
-  const n=id(req.params.id),o=id(req.params.orderId);if(!n||!o)return res.status(400).json({message:"Ungültige Zuordnung."});
-  const {confirmed,...rest}=z.object({confirmed:z.literal(true).optional()}).passthrough().parse(req.body);const parsed=supplementSchema.safeParse(rest);if(!parsed.success)return res.status(400).json({message:"Bitte technische Angaben und Datenschutz prüfen. Keine Kontaktdaten verwenden."});const val=safeSupplement(parsed.data);
-  if((val.material||val.remarks||val.performedOn)&&confirmed!==true)return res.status(400).json({message:"Bitte Veröffentlichung der technischen Angaben ausdrücklich bestätigen."});
-  if(val.performedOn&&val.performedOn>viennaDate())return res.status(400).json({message:"Das Leistungsdatum darf nicht in der Zukunft liegen."});
-  if(val.material||val.remarks){
-   const {rows:[customer]}=await pool.query(`SELECT c.name,c.company_name,c.street,c.email,c.phone FROM public.kg_orders o JOIN public.kg_customers c ON c.id=o.customer_id WHERE o.id=$1 AND o.device_id=$2 AND o.status='done'`,[o,n]);
-   if(!customer)return res.status(404).json({message:"Abgeschlossener Auftrag nicht gefunden."});
-   if(hasKnownCustomerData(val.material,customer)||hasKnownCustomerData(val.remarks,customer))return res.status(400).json({message:"Die Angaben enthalten vermutlich Kundendaten. Bitte vor der Freigabe entfernen."});
-  }
-  await ensureDevicePassTable();
-  const {rowCount}=await pool.query(`UPDATE kg_pass_private.kg_device_passes p SET supplements=jsonb_set(p.supplements,ARRAY[$2::integer::text],$3::jsonb,true) WHERE p.device_id=$1 AND p.enabled=1 AND EXISTS(SELECT 1 FROM public.kg_orders WHERE id=$2::integer AND device_id=$1 AND status='done')`,[n,o,JSON.stringify(val)]);
-  if(!rowCount)return res.status(404).json({message:"Abgeschlossener Auftrag oder aktiver Gerätepass nicht gefunden."});res.json({ok:true});
  }));
 }
