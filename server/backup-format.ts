@@ -1,11 +1,13 @@
 import {createCipheriv,createDecipheriv,randomBytes,scrypt} from "node:crypto";
+import {publicDeviceSchema,supplementSchema} from "../shared/device-pass";
 import {getTableColumns,getTableName} from "drizzle-orm";
 import {customers,devices,orders,contracts,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,attachments,auditEvents} from "../shared/schema";
 
-export const backupTables=[customers,devices,orders,contracts,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,attachments,auditEvents].map(table=>({
+export const backupTables:{name:string;columns:string[];serial:boolean;key:string}[]=[customers,devices,orders,contracts,invoices,invoiceItems,invoiceSequences,payments,expenses,settings,attachments,auditEvents].map(table=>({
  name:getTableName(table),columns:Object.values(getTableColumns(table)).map(c=>c.name),serial:table!==settings&&table!==invoiceSequences,
  key:table===invoiceSequences?"year":"id"
 }));
+backupTables.push({name:"kg_device_passes",columns:["device_id","token","enabled","public_device","supplements","created_at"],serial:false,key:"device_id"});
 export const MAX_BACKUP_BYTES=32*1024*1024;
 export const MAX_DATABASE_BYTES=12*1024*1024;
 export const MAX_ATTACHMENT_BYTES=12*1024*1024;
@@ -37,7 +39,9 @@ const positiveId=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(
 export function validateBackup(input:unknown):BackupPayload{
  const bad=()=>{throw new Error("Ungültige oder nicht kompatible Sicherungsdaten.");};
  if(!object(input)||input.version!==1||typeof input.createdAt!=="string"||!Number.isFinite(Date.parse(input.createdAt))||!object(input.tables)||!object(input.serials)||!Array.isArray(input.files))throw new Error("Ungültige Sicherungsdaten.");
+ // Earlier encrypted backups predate device passes; restore them with an empty pass table.
  const p=input as BackupPayload;
+ if(!Object.hasOwn(p.tables,"kg_device_passes"))p.tables={...p.tables,kg_device_passes:[]};
  if(Object.keys(p.tables).length!==backupTables.length||Object.keys(p.serials).length!==backupTables.filter(t=>t.serial).length)bad();
  for(const t of backupTables){
   const rows=p.tables[t.name];if(!Array.isArray(rows))bad();
@@ -47,6 +51,12 @@ export function validateBackup(input:unknown):BackupPayload{
    const id=row[t.key];if(!positiveId(id)||ids.has(id as number))bad();ids.add(id as number);max=Math.max(max,id as number);
   }
   if(t.serial&&(!positiveId(p.serials[t.name])||p.serials[t.name]<max))bad();
+ }
+ const passTokens=new Set<string>();
+ for(const row of p.tables.kg_device_passes){
+  const token=row.token;if(typeof token!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(token)||passTokens.has(token)||![0,1].includes(row.enabled as number)||!p.tables.kg_devices.some(d=>d.id===row.device_id))bad();
+  passTokens.add(token as string);
+  if(!publicDeviceSchema.safeParse(row.public_device).success||!object(row.supplements)||Object.values(row.supplements).some(v=>!supplementSchema.safeParse(v).success))bad();
  }
  if(p.tables.kg_settings.some(r=>r.id!==1))bad();
  const refs:Record<string,string>={customer:"kg_customers",device:"kg_devices",order:"kg_orders",expense:"kg_expenses",invoice:"kg_invoices"};

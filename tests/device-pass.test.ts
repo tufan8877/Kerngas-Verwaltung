@@ -1,0 +1,38 @@
+import {test} from "node:test";
+import {strict as assert} from "node:assert";
+import {readFileSync} from "node:fs";
+import {randomBytes} from "node:crypto";
+import QRCode from "qrcode";
+import {passTokenPattern,projectService,publicDeviceSchema,safeChecklist,safeSupplement} from "../shared/device-pass";
+const report="Technische Überprüfung – Gerät: Testname mit privater Adresse\n\nSicherheits- und Dichtheitskontrolle:\n- Gasanschluss – dicht\n- Sicherheitsventil (SV) – in Ordnung\n- Abgasrohr – nicht erfasst\n\nWartungsarbeiten:\n- Zünd- und Hauptbrenner gereinigt – durchgeführt\n- Wärmetauscher und Lamellen gereinigt – durchgeführt bei Frau Testname\n\nMängel / Beanstandungen:\nGeheim: Frau Testname, private@example.com, Beispielstraße 12\n- Warmwasser-Probebetrieb – in Ordnung";
+const order={id:123,customerId:777,customerName:"Testname",type:"Wartung",status:"done",scheduledOn:"2026-12-29",createdOn:"2026-12-29",workDone:report,findings:"private@example.com",materialNotes:"PRIVATE Adresse",technician:"Technikername",customerSignature:"PRIVAT",number:"202612290001"};
+test("public projection returns only whitelisted technical data and never raw report fields or identifiers",()=>{
+ const p=projectService(order,{parts:["Zündelektrode"],works:["Reinigung"]},"2027-01-01")!;
+ assert.deepEqual(Object.keys(p).sort(),["checks","date","parts","recordedDate","type","works"].sort());
+ assert.deepEqual(p.checks,[{label:"Gasanschluss",result:"dicht"},{label:"Sicherheitsventil (SV)",result:"in Ordnung"},{label:"Zünd- und Hauptbrenner gereinigt",result:"durchgeführt"}]);
+ for(const v of ["Testname","private@example.com","Beispielstraße","PRIVAT","Technikername","202612290001","777","123"])assert.ok(!JSON.stringify(p).includes(v));
+ assert.deepEqual(p.parts,["Zündelektrode"]);
+ assert.equal(projectService({...order,status:"open"},null,"2027-01-01"),null);
+ assert.equal(projectService({...order,status:"cancelled"},null,"2027-01-01"),null);
+ assert.equal(projectService({...order,type:"Testname"},null,"2027-01-01")?.type,"Sonstiges");
+ assert.equal(projectService({...order,scheduledOn:"2027-02-01"},null,"2027-01-01")?.date,null);
+ assert.deepEqual(safeChecklist("Frau Testname\n- Gasanschluss – dicht"),[]);
+ assert.deepEqual(safeSupplement({parts:["Testname"],works:[]}),{parts:[],works:[]});
+});
+test("device validation excludes extra properties and rejects obvious contact data",()=>{
+ const device={manufacturer:"Vaillant",model:"VCW AT 174",year:2005,powerKw:24};
+ assert.ok(publicDeviceSchema.safeParse(device).success);
+ assert.ok(!publicDeviceSchema.safeParse({...device,customerId:1}).success);
+ assert.ok(!publicDeviceSchema.safeParse({...device,model:"private@example.com"}).success);
+ assert.ok(!publicDeviceSchema.safeParse({...device,model:"A\nTestname"}).success);
+});
+test("random token QR has a quiet zone and contains only an opaque link",async()=>{
+ const token=randomBytes(24).toString("base64url");assert.ok(passTokenPattern.test(token));assert.ok(!passTokenPattern.test("123"));
+ const url="https://kerngas-verwaltung.example/geraetepass#"+token;
+ const png=await QRCode.toBuffer(url,{errorCorrectionLevel:"M",margin:4,scale:7});assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+});
+test("public endpoint registered before authentication, administration after it; privacy protections in migration",()=>{
+ const route=readFileSync(new URL("../server/routes.ts",import.meta.url),"utf8");assert.ok(route.indexOf("registerPublicDevicePass(app)")<route.indexOf('app.use("/api",requireAdmin)'));assert.ok(route.indexOf('app.use("/api",requireAdmin)')<route.indexOf("registerAdminDevicePass(app)"));
+ const migration=readFileSync(new URL("../server/device-pass-db.ts",import.meta.url),"utf8");assert.match(migration,/ENABLE ROW LEVEL SECURITY/);assert.match(migration,/REVOKE ALL ON TABLE kg_pass_private\.kg_device_passes FROM anon/);assert.match(migration,/ON DELETE CASCADE/);
+ const publicHandler=readFileSync(new URL("../server/device-pass.ts",import.meta.url),"utf8").split("export function registerAdminDevicePass")[0];assert.match(publicHandler,/WHERE token=\$1 AND enabled=1/);assert.doesNotMatch(publicHandler,/SELECT \*/);assert.match(publicHandler,/noindex, nofollow, noarchive/);
+});

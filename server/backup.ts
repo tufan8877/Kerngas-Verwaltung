@@ -3,11 +3,12 @@ import type {PoolClient} from "pg";
 import multer from "multer";
 import {randomUUID} from "node:crypto";
 import {pool} from "./db";
+import {ensureDevicePassTable} from "./device-pass-db";
 import {backupTables,backupSummary,decryptBackup,encryptBackup,validateBackup,validPassword,MAX_BACKUP_BYTES,MAX_DATABASE_BYTES,MAX_ATTACHMENT_BYTES,type BackupPayload} from "./backup-format";
 
 class BackupError extends Error{constructor(message:string,public status=400){super(message);}}
 const names=backupTables.map(t=>t.name);
-const qualified=(name:string)=>"public."+name; // only hardcoded table names
+const qualified=(name:string)=>(name==="kg_device_passes"?"kg_pass_private.":"public.")+name; // only hardcoded table names
 const base=()=>String(process.env.SUPABASE_URL||"").replace(/\/$/,"");
 const token=()=>process.env.SUPABASE_SERVICE_ROLE_KEY||"";
 const bucket="kerngas-private";
@@ -22,6 +23,7 @@ async function sequence(client:PoolClient,table:string){
  return {name:r.name,value};
 }
 async function snapshot():Promise<BackupPayload>{
+ await ensureDevicePassTable();
  const c=await pool.connect();const payload:BackupPayload={version:1,createdAt:new Date().toISOString(),tables:{},serials:{},files:[]};
  try{
   await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -56,6 +58,7 @@ async function emptyTarget(c:PoolClient){
  return true;
 }
 async function restore(payload:BackupPayload){
+ await ensureDevicePassTable();
  const c=await pool.connect(),uploaded:string[]=[];
  let committed=false,commitStarted=false;
  try{
@@ -124,7 +127,7 @@ export function registerBackup(app:Express){
   res.setHeader("Content-Type","application/octet-stream");res.setHeader("Content-Disposition","attachment; filename=KERNGAS-Backup-"+p.createdAt.replace(/[:.]/g,"-")+".kgbackup");res.send(file);
  }));
  app.post("/api/backup/inspect",exclusive(async(req,res)=>{
-  const p=await parseUpload(req);const c=await pool.connect();
+  const p=await parseUpload(req);await ensureDevicePassTable();const c=await pool.connect();
   try{res.json({...backupSummary(p),targetEmpty:await emptyTarget(c)});}finally{c.release();}
  },true));
  app.post("/api/backup/restore",exclusive(async(req,res)=>{

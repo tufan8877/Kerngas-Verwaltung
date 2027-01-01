@@ -42,3 +42,9 @@ test("rejects incomplete attachments, unknown tables, duplicate IDs and invalid 
  const badSerial=fixture();badSerial.serials.kg_customers=0;assert.throws(()=>validateBackup(badSerial));
  const missingColumn=fixture();delete missingColumn.tables.kg_orders[0].customer_signature;assert.throws(()=>validateBackup(missingColumn));
 });
+test("older backups restore without a devices-pass table and new backups preserve private tokens",()=>{
+ const old=fixture();delete old.tables.kg_device_passes;assert.deepEqual(validateBackup(old).tables.kg_device_passes,[]);
+ const p=fixture();const t=backupTables.find(t=>t.name==="kg_devices")!;p.tables.kg_devices.push({...Object.fromEntries(t.columns.map(c=>[c,null])),id:1,customer_id:1});
+ p.tables.kg_device_passes.push({device_id:1,token:"a".repeat(32),enabled:1,public_device:{manufacturer:"Vaillant",model:"VCW",year:null,powerKw:24},supplements:{},created_at:"2026-12-29T12:00:00Z"});
+ assert.deepEqual(validateBackup(p),p);p.tables.kg_device_passes[0].device_id=2;assert.throws(()=>validateBackup(p));
+});
