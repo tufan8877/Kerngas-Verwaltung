@@ -81,3 +81,16 @@ test("the public history renders the actual combined material and remarks field 
  assert.match(html,/Test Befund/);
  assert.match(html,/29.12.2026/);
 });
+
+test("material and remarks are below the final technical checklist item",async()=>{
+ const React=(await import("react")).default;
+ const {renderToStaticMarkup}=await import("react-dom/server");
+ const {Historie}=await import("../client/src/components/DevicePass");
+ const entry=projectService({...order,privacyContext:{name:"Test Kunde"},workDone:"Technische Überprüfung – Gerät: Gastherme\n\nAbschlusskontrolle:\n- Abschließende Funktionsüberprüfung – durchgeführt\n- Anlagenbetreiber über Arbeiten / Mängel informiert – durchgeführt",findings:"Wartung abgeschlossen",materialNotes:"Dichtung erneuert"},null,"2027-01-01")!;
+ const html=renderToStaticMarkup(React.createElement(Historie,{entries:[entry]}));
+ const last=html.indexOf("Anlagenbetreiber über Arbeiten / Mängel informiert");
+ const mat=html.indexOf("Material / Bemerkungen");
+ const remarks=html.indexOf("Weitere technische Bemerkungen");
+ assert.ok(last>=0&&mat>last&&remarks>mat);
+ assert.match(html,/Dichtung erneuert/);
+});
