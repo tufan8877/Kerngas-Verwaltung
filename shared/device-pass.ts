@@ -70,8 +70,58 @@ export function reportRemarks(work:string|null){
  }
  return result;
 }
+// Copy only the exact, structured equipment measurements from a saved report.
+ // No numeric values are invented, evaluated, or extracted from private free text.
+ // The household gas meter reading is not an appliance measurement and stays internal.
+export type PublicMeasurement={label:string;value:string};
+export function safeMeasurements(text:unknown):PublicMeasurement[]{
+ if(typeof text!=="string"||!text.startsWith("Technische Überprüfung – Gerät: "))return [];
+ const pressure=new Map<string,string>(),extra=new Map<string,string>();
+ let section:Map<string,string>|null=null;
+ for(const raw of text.split(/\r?\n/).slice(1)){
+  const line=raw.trim();
+  if(!line)continue;
+  // Never interpret lines in the free-text report sections as structured measurements.
+  if(remarkSections.has(line)||line==="Abschließende Beurteilung:")break;
+  if(line==="Messwerte – Gasarmaturdruck:"){section=pressure;continue;}
+  if(line==="Weitere Messwerte / Anlagendaten:"){section=extra;continue;}
+  if(sectionHeadings.has(line)){section=null;continue;}
+  if(!line.startsWith("- "))break;
+  if(!section)continue;
+  const m=/^- ([^–]+) – (.+)$/.exec(line);
+  if(m&&!section.has(m[1]))section.set(m[1],m[2]);
+ }
+ const result:PublicMeasurement[]=[];
+ const status=pressure.get("Messstatus");
+ if(status==="gemessen"||status==="nicht gemessen"||status==="nicht erfasst")result.push({label:"Gasarmaturdruck – Messstatus",value:status});
+ const addNumber=(fields:Map<string,string>,label:string,unit:"mbar"|"bar"|"l/min")=>{
+  const original=fields.get(label)||"";
+  const suffix=" "+unit;if(!original.endsWith(suffix))return;
+  const number=original.slice(0,-suffix.length).trim();
+  if(/^[+-]?\d{1,8}(?:[.,]\d{1,8})?$/.test(number)&&Number.isFinite(Number(number.replace(",","."))))result.push({label,value:number+suffix});
+ };
+ if(status==="gemessen"){addNumber(pressure,"Ruhedruck","mbar");addNumber(pressure,"Fließdruck","mbar");}
+ addNumber(extra,"Gemessene Gasmenge","l/min");
+ addNumber(extra,"Heizungsanlagendruck","bar");
+ const flue=extra.get("Letzte Abgasmessung");
+ if(flue){
+  const german=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(flue);
+  const iso=german?german[3]+"-"+german[2].padStart(2,"0")+"-"+german[1].padStart(2,"0"):flue;
+  if(validServiceDate(iso))result.push({label:"Letzte Abgasmessung",value:iso.split("-").reverse().join(".")});
+ }
+ return result;
+}
+export type PublicMaintenance={lastOn:string|null;nextOn:string|null};
+export function projectMaintenance(device:{lastOn?:unknown;nextOn?:unknown;contractDueOn?:unknown},history:PublicServiceEntry[],today:string):PublicMaintenance{
+ const validPast=(value:unknown):value is string=>typeof value==="string"&&validServiceDate(value)&&value<=today;
+ const lastOn=[device.lastOn,...history.filter(e=>e.type==="Wartung").map(e=>e.date)].filter(validPast).sort().pop()||null;
+ // A stored next date is authoritative; never invent an interval or publish a customer-wide reminder.
+ const validNext=(value:unknown):value is string=>typeof value==="string"&&validServiceDate(value)&&(!lastOn||value>lastOn);
+ const nextOn=[device.nextOn,device.contractDueOn].filter(validNext).sort()[0]||null;
+ return {lastOn,nextOn};
+}
 export type OrderProjectionInput={id:number;type:string;status:string;scheduledOn:string|null;createdOn:string;workDone:string|null;materialNotes?:string|null;findings?:string|null;privacyContext?:Record<string,unknown>};
-export type PublicServiceEntry={date:string|null;recordedDate:string|null;type:typeof serviceTypes[number];checks:{label:string;result:string}[];parts:Supplement["parts"];works:Supplement["works"];material?:string;remarks?:string};
+export type PublicServiceEntry={date:string|null;recordedDate:string|null;type:typeof serviceTypes[number];checks:{label:string;result:string}[];parts:Supplement["parts"];works:Supplement["works"];material?:string;remarks?:string;measurements?:PublicMeasurement[]};
 export function projectService(order:OrderProjectionInput,supplement:unknown,today:string):PublicServiceEntry|null{
  if(order.status!=="done")return null;
  const {performedOn,parts,works,material:legacyMaterial,remarks:legacyRemarks}=safeSupplement(supplement);
@@ -82,6 +132,7 @@ export function projectService(order:OrderProjectionInput,supplement:unknown,tod
  const material=context?automaticTechnicalText(order.materialNotes||legacyMaterial,context):legacyMaterial;
  const sourceRemarks=[order.findings,...reportRemarks(order.workDone)].filter(Boolean).join("\n");
  const remarks=context?automaticTechnicalText(sourceRemarks||legacyRemarks,context):legacyRemarks;
- return {date,recordedDate,type,checks:safeChecklist(order.workDone),parts,works,...(material?{material}:{}),...(remarks?{remarks}:{})};
+ const measurements=safeMeasurements(order.workDone);
+ return {date,recordedDate,type,checks:safeChecklist(order.workDone),parts,works,...(measurements.length?{measurements}:{}),...(material?{material}:{}),...(remarks?{remarks}:{})};
 }
-export type PublicPass={device:PublicDevice;history:PublicServiceEntry[]};
+export type PublicPass={device:PublicDevice;history:PublicServiceEntry[];maintenance:PublicMaintenance};

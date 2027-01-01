@@ -3,7 +3,7 @@ import {randomBytes} from "node:crypto";
 import {z} from "zod";
 import {pool} from "./db";
 import {ensureDevicePassTable} from "./device-pass-db";
-import {passTokenPattern,projectService,publicDeviceSchema,type PublicPass,type OrderProjectionInput} from "../shared/device-pass";
+import {passTokenPattern,projectService,projectMaintenance,publicDeviceSchema,type PublicPass,type PublicServiceEntry,type OrderProjectionInput} from "../shared/device-pass";
 import {viennaDate} from "../shared/dashboard";
 const id=(value:string)=>/^\d{1,10}$/.test(value)&&Number(value)>0&&Number(value)<2147483647?Number(value):null;
 const unknownPass=(res:Response)=>res.status(404).json({message:"Dieser Gerätepass ist nicht verfügbar."});
@@ -15,6 +15,13 @@ const selectOrders=`SELECT o.id,o.type,o.status,o.scheduled_on::text AS "schedul
 async function readHistory(deviceId:number,supplements:Record<string,unknown>){
  const {rows}=await pool.query<OrderProjectionInput>(selectOrders,[deviceId]);const today=viennaDate();
  return rows.map(order=>({orderId:order.id,entry:projectService(order,supplements?.[String(order.id)],today)})).filter((r):r is {orderId:number;entry:NonNullable<typeof r.entry>}=>r.entry!==null);
+}
+async function readMaintenance(deviceId:number,history:PublicServiceEntry[]){
+ const today=viennaDate();
+ const {rows:[data]}=await pool.query(`SELECT d.last_service_on::text AS "lastOn",d.next_service_on::text AS "nextOn",
+  (SELECT min(c.next_due_on)::text FROM public.kg_contracts c WHERE c.device_id=d.id AND c.customer_id=d.customer_id AND c.status='active' AND c.start_on<=$2::date) AS "contractDueOn"
+  FROM public.kg_devices d WHERE d.id=$1`,[deviceId,today]);
+ return projectMaintenance(data||{},history,today);
 }
 // Token is supplied in the POST body, not the URL path / logs. This endpoint performs NO writes to business data.
 // Register exactly this one public endpoint before requireAdmin; all other APIs remain protected.
@@ -31,7 +38,8 @@ export function registerPublicDevicePass(app:Express){
    if(!row)return unknownPass(res);
    const device=publicDeviceSchema.safeParse(row.public_device);if(!device.success)return unknownPass(res);
    const history=(await readHistory(row.device_id,row.supplements)).map(r=>r.entry);
-   const result:PublicPass={device:device.data,history};return res.json(result);
+   const maintenance=await readMaintenance(row.device_id,history);
+   const result:PublicPass={device:device.data,history,maintenance};return res.json(result);
   }catch(e:any){if(e.code==="42P01"||e.code==="3F000")return unknownPass(res);throw e;}
  }));
 }
@@ -41,7 +49,7 @@ export function registerAdminDevicePass(app:Express){
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();
   const {rows:[device]}=await pool.query("SELECT id FROM public.kg_devices WHERE id=$1",[n]);if(!device)return res.status(404).json({message:"Gerät nicht gefunden."});
   const {rows:[pass]}=await pool.query("SELECT token,enabled,public_device,supplements FROM kg_pass_private.kg_device_passes WHERE device_id=$1",[n]);
-  const history=await readHistory(n,pass?.supplements||{});res.json({deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
+  const history=await readHistory(n,pass?.supplements||{});const maintenance=await readMaintenance(n,history.map(r=>r.entry));res.json({maintenance,deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
  }));
  app.post("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});const body=activation.parse(req.body);await ensureDevicePassTable();

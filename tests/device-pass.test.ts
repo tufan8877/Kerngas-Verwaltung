@@ -94,3 +94,40 @@ test("material and remarks are below the final technical checklist item",async()
  assert.ok(last>=0&&mat>last&&remarks>mat);
  assert.match(html,/Dichtung erneuert/);
 });
+
+test("structured technical measurements retain values and units, not household meter or private notes",async()=>{
+ const {safeMeasurements}=await import("../shared/device-pass");
+ const work="Technische Überprüfung – Gerät: Gastherme\n\nAbschlusskontrolle:\n- Anlagenbetreiber über Arbeiten / Mängel informiert – durchgeführt\n\nMesswerte – Gasarmaturdruck:\n- Messstatus – gemessen\n- Ruhedruck – 20,5 mbar\n- Fließdruck – 18,2 mbar\n\nWeitere Messwerte / Anlagendaten:\n- Letzte Abgasmessung – 2026-10-12\n- Gaszählerstand – 45678,9 m³\n- Gemessene Gasmenge – 39,8 l/min\n- Heizungsanlagendruck – 1,4 bar\n\nWeitere Arbeiten / Hinweise:\nMesswerte – Gasarmaturdruck:\n- Fließdruck – 999 mbar\nTestname";
+ assert.deepEqual(safeMeasurements(work),[
+  {label:"Gasarmaturdruck – Messstatus",value:"gemessen"},{label:"Ruhedruck",value:"20,5 mbar"},{label:"Fließdruck",value:"18,2 mbar"},
+  {label:"Gemessene Gasmenge",value:"39,8 l/min"},{label:"Heizungsanlagendruck",value:"1,4 bar"},{label:"Letzte Abgasmessung",value:"12.10.2026"}]);
+ const entry=projectService({...order,workDone:work,privacyContext:{name:"Testname"}},null,"2027-01-01")!;
+ assert.ok(entry.measurements?.some(m=>m.label==="Fließdruck"));
+ assert.ok(!JSON.stringify(entry.measurements).includes("45678"));
+ assert.deepEqual(safeMeasurements(work.replace("Messstatus – gemessen","Messstatus – nicht gemessen")).filter(m=>["Ruhedruck","Fließdruck"].includes(m.label)),[]);
+ assert.ok(!safeMeasurements(work.replace("20,5 mbar","private@example.com mbar")).some(m=>m.label==="Ruhedruck"));
+ assert.deepEqual(safeMeasurements("private@example.com\nMesswerte – Gasarmaturdruck:\n- Messstatus – gemessen"),[]);
+});
+
+test("maintenance overview uses actual completed maintenance dates, not repair dates or invented due dates",async()=>{
+ const {projectMaintenance}=await import("../shared/device-pass");
+ const maintenance=projectService({...order,type:"Wartung",scheduledOn:"2026-12-29"},null,"2027-01-01")!;
+ const repair=projectService({...order,type:"Reparatur",scheduledOn:"2026-12-31"},null,"2027-01-01")!;
+ assert.deepEqual(projectMaintenance({lastOn:"2026-10-01",nextOn:"2027-12-29",contractDueOn:"2027-10-29"},[repair,maintenance],"2027-01-01"),{lastOn:"2026-12-29",nextOn:"2027-10-29"});
+ assert.deepEqual(projectMaintenance({lastOn:"2028-01-01",nextOn:"2026-02-01"},[maintenance],"2027-01-01"),{lastOn:"2026-12-29",nextOn:null});
+ assert.deepEqual(projectMaintenance({},[repair],"2027-01-01"),{lastOn:null,nextOn:null});
+ assert.deepEqual(projectMaintenance({lastOn:"2026-02-15",nextOn:"2027-02-15"},[],"2027-01-01"),{lastOn:"2026-02-15",nextOn:"2027-02-15"});
+});
+
+test("maintenance cards and exact measurement values render, material and remarks remain at bottom",async()=>{
+ const React=(await import("react")).default;
+ const {renderToStaticMarkup}=await import("react-dom/server");
+ const {Historie,MaintenanceOverview}=await import("../client/src/components/DevicePass");
+ const entry=projectService({...order,privacyContext:{name:"Test Kunde"},workDone:"Technische Überprüfung – Gerät: Gastherme\n\nAbschlusskontrolle:\n- Anlagenbetreiber über Arbeiten / Mängel informiert – durchgeführt\n\nMesswerte – Gasarmaturdruck:\n- Messstatus – gemessen\n- Ruhedruck – 20 mbar\n- Fließdruck – 19 mbar",materialNotes:"Dichtung erneuert",findings:"Wartung abgeschlossen"},null,"2027-01-01")!;
+ const html=renderToStaticMarkup(React.createElement(Historie,{entries:[entry]}));
+ assert.ok(html.indexOf("Dokumentierte Messwerte")>html.indexOf("Anlagenbetreiber über Arbeiten / Mängel informiert"));
+ assert.ok(html.indexOf("Material / Bemerkungen")>html.indexOf("19 mbar"));
+ assert.match(html,/Dichtung erneuert/);
+ const cards=renderToStaticMarkup(React.createElement(MaintenanceOverview,{maintenance:{lastOn:"2026-12-29",nextOn:"2027-12-29"}}));
+ assert.match(cards,/Letzte Wartung/);assert.match(cards,/29.12.2026/);assert.match(cards,/29.12.2027/);
+});
