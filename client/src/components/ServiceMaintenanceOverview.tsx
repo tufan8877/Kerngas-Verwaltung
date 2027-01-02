@@ -16,7 +16,7 @@ export function ServiceMaintenanceDates({data}:{data:MaintenanceResult}){
   <div><span>Letzte Wartung</span><strong>{last?stickerDate(last):"Nicht dokumentiert"}</strong></div>
   <div><span>Nächste Wartung</span><strong>{next?stickerDate(next):"Nicht hinterlegt"}</strong>{calculated&&<small>Wartungsintervall: {interval} Monate</small>}</div>
  </div>{!data.maintenance?.reportedNextOn&&calculated&&recorded&&recorded!==calculated&&<p className="subtle">Hinterlegter Termin in der Wartungsplanung: <b>{stickerDate(recorded)}</b>.</p>}
- <p className="subtle">Aktueller Gerätestand. Eine berechnete Wartung ist nur ein Vorschlag; auf das Pickerl kommt ausschließlich das im Servicebericht gespeicherte nächste Wartungsdatum.</p></>;
+ <p className="subtle">Aktueller Gerätestand; eine berechnete Wartung ist nur ein Vorschlag. Das Datum für das Pickerl wird separat manuell eingegeben.</p></>;
 }
 
 // Read-only, from the same authenticated device-pass source and interval as the label.

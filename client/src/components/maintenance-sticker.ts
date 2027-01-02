@@ -12,8 +12,8 @@ async function loadLogo(): Promise<HTMLImageElement> {
 }
 
 // Render all text and the real QR as pure black and white pixels at 2x scale.
-export async function createMaintenanceSticker(url:string,reportedNext:string):Promise<string>{
-  const next=stickerNextDate(reportedNext);
+export async function createMaintenanceSticker(url:string,chosenDate:string):Promise<string>{
+  const next=stickerNextDate(chosenDate);
   if(!next)throw new Error("Kein gültiges Wartungsdatum vorhanden.");
   const qr=QRCode.create(url,{errorCorrectionLevel:"M"});
   const canvas=document.createElement("canvas");

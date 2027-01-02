@@ -380,3 +380,6 @@ td{font-size:var(--type-label)}
 .pass-maintenance>p{margin:8px 0 0;font-size:12px}
 .pass-measurements dl{margin-top:7px}.pass-measurements dl>div:last-child{border-bottom:0}
 @media(max-width:360px){.pass-maintenance-grid{grid-template-columns:1fr}}
+
+/* Label preview matches the borderless thermal print. */
+.pass-sticker{border:0}

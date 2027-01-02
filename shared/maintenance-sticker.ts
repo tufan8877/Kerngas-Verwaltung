@@ -40,8 +40,7 @@ export function recordedReportMaintenance(text:unknown):{lastOn:string|null;next
 export function reportedStickerKey(lastOn:string|null|undefined,reportedNext:string|null|undefined){
  return lastOn&&reportedNext&&nextStickerMaintenance(lastOn,12)&&nextStickerMaintenance(reportedNext,12)&&reportedNext>lastOn?lastOn+"|"+reportedNext:null;
 }
-// The printed date is exactly the date documented in a completed service report.
-// Interval preferences only suggest dates while editing a report, never at print time.
-export function stickerNextDate(reportedNext:unknown):string|null{
- return typeof reportedNext==="string"&&validServiceDate(reportedNext)?reportedNext:null;
+// Validate an explicitly supplied date without applying any interval or fallback.
+export function stickerNextDate(selectedDate:unknown):string|null{
+ return typeof selectedDate==="string"&&validServiceDate(selectedDate)?selectedDate:null;
 }
