@@ -49,7 +49,8 @@ test("older backups restore without a devices-pass table and new backups preserv
  assert.deepEqual(validateBackup(p),p);
  const pass=p.tables.kg_device_passes[0];
  pass.supplements={_stickerIntervalMonths:6};assert.deepEqual(validateBackup(p),p);
- pass.supplements={_stickerIntervalMonths:12};assert.deepEqual(validateBackup(p),p);
+ pass.supplements={_stickerIntervalMonths:12,_stickerOverride:"2027-01-02|2027-07-14"};assert.deepEqual(validateBackup(p),p);
+ pass.supplements={_stickerIntervalMonths:12,_stickerOverride:"invalid"};assert.throws(()=>validateBackup(p));
  pass.supplements={_stickerIntervalMonths:9};assert.throws(()=>validateBackup(p));
  pass.supplements={};p.tables.kg_device_passes[0].device_id=2;assert.throws(()=>validateBackup(p));
 });

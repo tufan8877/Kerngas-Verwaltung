@@ -1,3 +1,4 @@
+import {reportedStickerKey} from "../shared/maintenance-sticker";
 import {createCipheriv,createDecipheriv,randomBytes,scrypt} from "node:crypto";
 import {publicDeviceSchema,supplementSchema} from "../shared/device-pass";
 import {getTableColumns,getTableName} from "drizzle-orm";
@@ -56,7 +57,7 @@ export function validateBackup(input:unknown):BackupPayload{
  for(const row of p.tables.kg_device_passes){
   const token=row.token;if(typeof token!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(token)||passTokens.has(token)||![0,1].includes(row.enabled as number)||!p.tables.kg_devices.some(d=>d.id===row.device_id))bad();
   passTokens.add(token as string);
-  if(!publicDeviceSchema.safeParse(row.public_device).success||!object(row.supplements)||Object.entries(row.supplements).some(([key,value])=>key==="_stickerIntervalMonths"?value!==6&&value!==12:!supplementSchema.safeParse(value).success))bad();
+  if(!publicDeviceSchema.safeParse(row.public_device).success||!object(row.supplements)||Object.entries(row.supplements).some(([key,value])=>key==="_stickerIntervalMonths"?value!==6&&value!==12:key==="_stickerOverride"?typeof value!=="string"||reportedStickerKey(...(value.split("|") as [string,string]))!==value:!supplementSchema.safeParse(value).success))bad();
  }
  if(p.tables.kg_settings.some(r=>r.id!==1))bad();
  const refs:Record<string,string>={customer:"kg_customers",device:"kg_devices",order:"kg_orders",expense:"kg_expenses",invoice:"kg_invoices"};

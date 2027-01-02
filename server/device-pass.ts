@@ -4,7 +4,7 @@ import {z} from "zod";
 import {pool} from "./db";
 import {ensureDevicePassTable} from "./device-pass-db";
 import {passTokenPattern,projectService,projectMaintenance,publicDeviceSchema,type PublicPass,type PublicServiceEntry,type OrderProjectionInput} from "../shared/device-pass";
-import {stickerInterval} from "../shared/maintenance-sticker";
+import {stickerInterval,reportedStickerKey} from "../shared/maintenance-sticker";
 import {viennaDate} from "../shared/dashboard";
 const id=(value:string)=>/^\d{1,10}$/.test(value)&&Number(value)>0&&Number(value)<2147483647?Number(value):null;
 const unknownPass=(res:Response)=>res.status(404).json({message:"Dieser Gerätepass ist nicht verfügbar."});
@@ -50,7 +50,7 @@ export function registerAdminDevicePass(app:Express){
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();
   const {rows:[device]}=await pool.query("SELECT id FROM public.kg_devices WHERE id=$1",[n]);if(!device)return res.status(404).json({message:"Gerät nicht gefunden."});
   const {rows:[pass]}=await pool.query("SELECT token,enabled,public_device,supplements FROM kg_pass_private.kg_device_passes WHERE device_id=$1",[n]);
-  const history=await readHistory(n,pass?.supplements||{});const maintenance=await readMaintenance(n,history.map(r=>r.entry));res.json({maintenance,stickerInterval:stickerInterval(pass?.supplements?._stickerIntervalMonths),deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
+  const history=await readHistory(n,pass?.supplements||{});const maintenance=await readMaintenance(n,history.map(r=>r.entry));res.json({maintenance,stickerInterval:stickerInterval(pass?.supplements?._stickerIntervalMonths),stickerOverride:typeof pass?.supplements?._stickerOverride==="string"?pass.supplements._stickerOverride:null,deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
  }));
  app.post("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});const body=activation.parse(req.body);await ensureDevicePassTable();
@@ -64,13 +64,15 @@ export function registerAdminDevicePass(app:Express){
  // service report or maintenance contract. Preserve all existing supplement entries and tokens.
  app.patch("/api/device-passes/:id/sticker-interval",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});
-  const body=z.object({interval:z.union([z.literal(6),z.literal(12)])}).strict().parse(req.body);
+  const body=z.object({interval:z.union([z.literal(6),z.literal(12)]),reportedKey:z.string().regex(/^\d{4}-\d{2}-\d{2}\|\d{4}-\d{2}-\d{2}$/).nullable().optional()}).strict().parse(req.body);
   await ensureDevicePassTable();
+  const pair=body.reportedKey?.split("|");
+  const override=pair&&reportedStickerKey(pair[0],pair[1])===body.reportedKey?body.reportedKey:null;
   const {rowCount}=await pool.query(`UPDATE kg_pass_private.kg_device_passes
-    SET supplements=jsonb_set(COALESCE(supplements,'{}'::jsonb),'{_stickerIntervalMonths}',to_jsonb($2::integer),true)
-    WHERE device_id=$1 AND enabled=1`,[n,body.interval]);
+    SET supplements=(jsonb_set(COALESCE(supplements,'{}'::jsonb),'{_stickerIntervalMonths}',to_jsonb($2::integer),true)-'_stickerOverride')||CASE WHEN $3::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('_stickerOverride',$3::text) END
+    WHERE device_id=$1 AND enabled=1`,[n,body.interval,override]);
   if(!rowCount)return res.status(404).json({message:"Bitte zuerst den Gerätepass freigeben."});
-  res.json({stickerInterval:body.interval});
+  res.json({stickerInterval:body.interval,stickerOverride:override});
  }));
  app.delete("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();

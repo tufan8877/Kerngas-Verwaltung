@@ -1,9 +1,9 @@
 import React,{useEffect,useState} from "react";
 import {CalendarDays} from "lucide-react";
-import {nextStickerMaintenance,stickerDate,stickerInterval,type StickerInterval} from "../../../shared/maintenance-sticker";
+import {nextStickerMaintenance,stickerNextDate,stickerDate,stickerInterval,type StickerInterval} from "../../../shared/maintenance-sticker";
 import type {PublicMaintenance} from "../../../shared/device-pass";
 
-type MaintenanceResult={maintenance?:PublicMaintenance;stickerInterval?:StickerInterval};
+type MaintenanceResult={maintenance?:PublicMaintenance;stickerInterval?:StickerInterval;stickerOverride?:string|null};
 type State={kind:"loading"}|{kind:"ready";data:MaintenanceResult}|{kind:"error"};
 
 export function ServiceMaintenanceDates({data}:{data:MaintenanceResult}){
@@ -11,16 +11,16 @@ export function ServiceMaintenanceDates({data}:{data:MaintenanceResult}){
  const interval=stickerInterval(data.stickerInterval);
  const calculated=nextStickerMaintenance(last,interval);
  const recorded=data.maintenance?.nextOn||null;
- const next=calculated||recorded;
+ const next=stickerNextDate(last,interval,data.maintenance?.reportedNextOn,data.stickerOverride)||recorded;
  return <><div className="pass-maintenance-grid">
   <div><span>Letzte Wartung</span><strong>{last?stickerDate(last):"Nicht dokumentiert"}</strong></div>
   <div><span>Nächste Wartung</span><strong>{next?stickerDate(next):"Nicht hinterlegt"}</strong>{calculated&&<small>Wartungsintervall: {interval} Monate</small>}</div>
- </div>{calculated&&recorded&&recorded!==calculated&&<p className="subtle">Hinterlegter Termin in der Wartungsplanung: <b>{stickerDate(recorded)}</b>.</p>}
+ </div>{!data.maintenance?.reportedNextOn&&calculated&&recorded&&recorded!==calculated&&<p className="subtle">Hinterlegter Termin in der Wartungsplanung: <b>{stickerDate(recorded)}</b>.</p>}
  <p className="subtle">Aktueller Gerätestand; die nächste Wartung wird wie beim Wartungspickerl berechnet. Bereits gespeicherte Berichte und Termine werden nicht geändert.</p></>;
 }
 
 // Read-only, from the same authenticated device-pass source and interval as the label.
-export function ServiceMaintenanceOverview({deviceId}:{deviceId:number|null}){
+export function ServiceMaintenanceOverview({deviceId,onInterval}:{deviceId:number|null;onInterval?:(id:number,value:StickerInterval)=>void}){
  const [state,setState]=useState<State>({kind:"loading"});
  useEffect(()=>{
   if(!deviceId)return;
@@ -28,7 +28,7 @@ export function ServiceMaintenanceOverview({deviceId}:{deviceId:number|null}){
   setState({kind:"loading"});
   void fetch("/api/device-passes/"+deviceId,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
    .then(async response=>{if(!response.ok)throw new Error("Wartungsdaten nicht verfügbar");return response.json() as Promise<MaintenanceResult>;})
-   .then(data=>{if(current)setState({kind:"ready",data});})
+   .then(data=>{if(current){setState({kind:"ready",data});onInterval?.(deviceId,stickerInterval(data.stickerInterval));}})
    .catch(()=>{if(current)setState({kind:"error"});});
   return()=>{current=false;controller.abort();};
  },[deviceId]);

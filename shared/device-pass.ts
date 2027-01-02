@@ -1,3 +1,4 @@
+import {recordedReportMaintenance} from "./maintenance-sticker";
 import {z} from "zod";
 import {validServiceDate} from "./document-guards";
 // Public DTO: never use an entire customer, device, order or PDF object here.
@@ -126,17 +127,20 @@ export function safeMeasurements(text:unknown):PublicMeasurement[]{
  }
  return result;
 }
-export type PublicMaintenance={lastOn:string|null;nextOn:string|null};
+export type PublicMaintenance={lastOn:string|null;nextOn:string|null;reportedNextOn?:string};
 export function projectMaintenance(device:{lastOn?:unknown;nextOn?:unknown;contractDueOn?:unknown},history:PublicServiceEntry[],today:string):PublicMaintenance{
  const validPast=(value:unknown):value is string=>typeof value==="string"&&validServiceDate(value)&&value<=today;
- const lastOn=[device.lastOn,...history.filter(e=>e.type==="Wartung").map(e=>e.date)].filter(validPast).sort().pop()||null;
+ const lastOn=[device.lastOn,...history.filter(e=>e.type==="Wartung").map(e=>e.date),...history.map(e=>e.reportedMaintenance?.lastOn)].filter(validPast).sort().pop()||null;
  // A stored next date is authoritative; never invent an interval or publish a customer-wide reminder.
  const validNext=(value:unknown):value is string=>typeof value==="string"&&validServiceDate(value)&&(!lastOn||value>lastOn);
- const nextOn=[device.nextOn,device.contractDueOn].filter(validNext).sort()[0]||null;
- return {lastOn,nextOn};
+ const recordedNext=[device.nextOn,device.contractDueOn].filter(validNext).sort()[0]||null;
+ // A completed report explicitly recording the latest maintenance date takes priority;
+ // retain the established planning dates for older reports without this information.
+ const reportedNext=history.find(e=>e.reportedMaintenance&&e.reportedMaintenance.lastOn===lastOn&&validNext(e.reportedMaintenance.nextOn))?.reportedMaintenance?.nextOn||null;
+ return {lastOn,nextOn:reportedNext||recordedNext,...(reportedNext?{reportedNextOn:reportedNext}:{})};
 }
 export type OrderProjectionInput={id:number;type:string;status:string;scheduledOn:string|null;createdOn:string;workDone:string|null;materialNotes?:string|null;findings?:string|null;privacyContext?:Record<string,unknown>};
-export type PublicServiceEntry={date:string|null;recordedDate:string|null;type:typeof serviceTypes[number];checks:{label:string;result:string}[];parts:Supplement["parts"];works:Supplement["works"];material?:string;remarks?:string;measurements?:PublicMeasurement[]};
+export type PublicServiceEntry={date:string|null;recordedDate:string|null;type:typeof serviceTypes[number];checks:{label:string;result:string}[];parts:Supplement["parts"];works:Supplement["works"];material?:string;remarks?:string;measurements?:PublicMeasurement[];reportedMaintenance?:{lastOn:string|null;nextOn:string|null}};
 export function projectService(order:OrderProjectionInput,supplement:unknown,today:string):PublicServiceEntry|null{
  if(order.status!=="done")return null;
  const {performedOn,parts,works,material:legacyMaterial,remarks:legacyRemarks}=safeSupplement(supplement);
@@ -148,6 +152,11 @@ export function projectService(order:OrderProjectionInput,supplement:unknown,tod
  const sourceRemarks=[order.findings,...reportRemarks(order.workDone)].filter(Boolean).join("\n");
  const remarks=context?automaticTechnicalText(sourceRemarks||legacyRemarks,context):legacyRemarks;
  const measurements=safeMeasurements(order.workDone);
- return {date,recordedDate,type,checks:safeChecklist(order.workDone),parts,works,...(measurements.length?{measurements}:{}),...(material?{material}:{}),...(remarks?{remarks}:{})};
+ const reported=recordedReportMaintenance(order.workDone);
+ // A future "last maintenance" is not a recorded historical service.
+ const reportedMaintenance={lastOn:reported.lastOn&&reported.lastOn<=today?reported.lastOn:null,nextOn:reported.lastOn&&reported.lastOn>today?null:reported.nextOn};
+ if(reportedMaintenance.lastOn)measurements.push({label:"Letzte Wartung",value:reportedMaintenance.lastOn.split("-").reverse().join(".")});
+ if(reportedMaintenance.nextOn)measurements.push({label:"Nächste Wartung",value:reportedMaintenance.nextOn.split("-").reverse().join(".")});
+ return {date,recordedDate,type,checks:safeChecklist(order.workDone),parts,works,...(measurements.length?{measurements}:{}),...(material?{material}:{}),...(remarks?{remarks}:{}),...(reportedMaintenance.lastOn||reportedMaintenance.nextOn?{reportedMaintenance}:{})};
 }
 export type PublicPass={device:PublicDevice;history:PublicServiceEntry[];maintenance:PublicMaintenance};
