@@ -1,6 +1,6 @@
 import React,{useEffect,useState,useRef} from "react";
 import QRCode from "qrcode";
-import {QrCode,Download,ExternalLink,ShieldCheck,Flame,Check,Printer,Share2} from "lucide-react";
+import {QrCode,Download,ExternalLink,ShieldCheck,Check,Printer,Share2} from "lucide-react";
 import {customerNumber,findCustomerByNumber} from "../../../shared/customer-number";
 import {publicDeviceSchema,passTokenPattern,type PublicDevice,type PublicPass,type PublicServiceEntry,type PublicMaintenance} from "../../../shared/device-pass";
 import {createMaintenanceSticker} from "./maintenance-sticker";
@@ -15,7 +15,8 @@ export function Historie({entries}:{entries:PublicServiceEntry[]}){return <div c
 export function MaintenanceOverview({maintenance}:{maintenance?:PublicMaintenance}){
  return <section className="panel pass-maintenance"><h2>Wartungsübersicht</h2><div className="pass-maintenance-grid"><div><span>Letzte Wartung</span><strong>{maintenance?.lastOn?formatDay(maintenance.lastOn):"Nicht dokumentiert"}</strong></div><div><span>Nächste empfohlene Wartung</span><strong>{maintenance?.nextOn?formatDay(maintenance.nextOn):"Nicht hinterlegt"}</strong></div></div><p className="subtle">Der nächste Termin ist eine Empfehlung auf Basis der hinterlegten Wartungsdaten, keine Terminbuchung.</p></section>
 }
-function DeviceInfo({device}:{device:PublicDevice}){return <div className="pass-device"><div className="pass-icon"><Flame size={25}/></div><div><h2>{device.manufacturer} {device.model}</h2><p>{[device.year&&"Baujahr "+device.year,device.powerKw&&device.powerKw.toLocaleString("de-AT")+" kW"].filter(Boolean).join(" · ")||"Gasgerät"}</p></div></div>}
+function GasApplianceIcon(){return <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M10 3V1.5h4V3"/><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M12 6.3c.4 2.2 2.8 2.6 2.8 4.7a2.8 2.8 0 0 1-5.6 0c0-1.6 1.5-2.7 2.8-4.7Z"/><rect x="8" y="15" width="8" height="2.5" rx=".6"/><path d="M8 20.5v2m4-2v2m4-2v2"/></svg>}
+function DeviceInfo({device}:{device:PublicDevice}){return <div className="pass-device"><div className="pass-icon"><GasApplianceIcon/></div><div><h2>{device.manufacturer} {device.model}</h2><p>{[device.year&&"Baujahr "+device.year,device.powerKw&&device.powerKw.toLocaleString("de-AT")+" kW"].filter(Boolean).join(" · ")||"Gasgerät"}</p></div></div>}
 export function PublicDevicePass(){
  const [state,setState]=useState<PublicPass|null|undefined>(undefined),[error,setError]=useState("");
  useEffect(()=>{document.title="KERNGAS – Digitaler Gerätepass";const token=location.hash.slice(1);if(!passTokenPattern.test(token)){setState(null);return;}let live=true;void fetch("/api/public/device-pass",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"}).then(async r=>{if(!live)return;if(!r.ok){setState(null);if(r.status!==404)setError("Momentan nicht verfügbar. Bitte später erneut versuchen.");return;}const data=await r.json();if(live)setState(data);}).catch(()=>{if(live){setError("Verbindung nicht verfügbar.");setState(null);}});return ()=>{live=false;};},[]);
