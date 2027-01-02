@@ -1,4 +1,4 @@
-import {recordedReportMaintenance} from "./maintenance-sticker";
+import {recordedReportMaintenance,stickerNextDate} from "./maintenance-sticker";
 import {z} from "zod";
 import {validServiceDate} from "./document-guards";
 // Public DTO: never use an entire customer, device, order or PDF object here.
@@ -134,9 +134,10 @@ export function projectMaintenance(device:{lastOn?:unknown;nextOn?:unknown;contr
  // A stored next date is authoritative; never invent an interval or publish a customer-wide reminder.
  const validNext=(value:unknown):value is string=>typeof value==="string"&&validServiceDate(value)&&(!lastOn||value>lastOn);
  const recordedNext=[device.nextOn,device.contractDueOn].filter(validNext).sort()[0]||null;
- // A completed report explicitly recording the latest maintenance date takes priority;
- // retain the established planning dates for older reports without this information.
- const reportedNext=history.find(e=>e.reportedMaintenance&&e.reportedMaintenance.lastOn===lastOn&&validNext(e.reportedMaintenance.nextOn))?.reportedMaintenance?.nextOn||null;
+ // History arrives newest first. Take the next date explicitly documented in the latest
+ // completed report containing one, even if its last maintenance field is missing or differs
+ // from the device's independently stored last-service date. Never substitute a calculation.
+ const reportedNext=history.map(e=>stickerNextDate(e.reportedMaintenance?.nextOn)).find(Boolean)||null;
  return {lastOn,nextOn:reportedNext||recordedNext,...(reportedNext?{reportedNextOn:reportedNext}:{})};
 }
 export type OrderProjectionInput={id:number;type:string;status:string;scheduledOn:string|null;createdOn:string;workDone:string|null;materialNotes?:string|null;findings?:string|null;privacyContext?:Record<string,unknown>};

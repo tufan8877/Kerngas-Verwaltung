@@ -1,3 +1,4 @@
+import {validServiceDate} from "./document-guards";
 export type StickerInterval = 6 | 12;
 export const DEFAULT_STICKER_INTERVAL: StickerInterval = 12;
 export function stickerInterval(value: unknown): StickerInterval {
@@ -30,8 +31,8 @@ export function recordedReportMaintenance(text:unknown):{lastOn:string|null;next
  const section=sections.slice(0,boundary<0?sections.length:boundary).find(s=>s.startsWith("Weitere Messwerte / Anlagendaten:\n")||s.startsWith("Weitere Messwerte / Anlagendaten:\r\n"));
  if(!section)return dates;
  for(const line of section.split(/\r?\n/).slice(1)){
-  const match=/^- (Letzte Wartung|Nächste Wartung) – (\d{4}-\d{2}-\d{2})$/.exec(line);
-  if(match&&nextStickerMaintenance(match[2],12))dates[match[1]==="Letzte Wartung"?"lastOn":"nextOn"]=match[2];
+  const match=/^- (Letzte Wartung|Nächste Wartung) – (\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})$/.exec(line);
+  if(match){const date=match[2].includes(".")?match[2].split(".").reverse().join("-"):match[2];if(nextStickerMaintenance(date,12))dates[match[1]==="Letzte Wartung"?"lastOn":"nextOn"]=date;}
  }
  if(dates.lastOn&&dates.nextOn&&dates.nextOn<=dates.lastOn)dates.nextOn=null;
  return dates;
@@ -39,7 +40,8 @@ export function recordedReportMaintenance(text:unknown):{lastOn:string|null;next
 export function reportedStickerKey(lastOn:string|null|undefined,reportedNext:string|null|undefined){
  return lastOn&&reportedNext&&nextStickerMaintenance(lastOn,12)&&nextStickerMaintenance(reportedNext,12)&&reportedNext>lastOn?lastOn+"|"+reportedNext:null;
 }
-export function stickerNextDate(lastOn:string|null|undefined,interval:StickerInterval,reportedNext?:string|null,overrideKey?:string|null){
- const key=reportedStickerKey(lastOn,reportedNext);
- return key&&key!==overrideKey?reportedNext!:nextStickerMaintenance(lastOn,interval);
+// The printed date is exactly the date documented in a completed service report.
+// Interval preferences only suggest dates while editing a report, never at print time.
+export function stickerNextDate(reportedNext:unknown):string|null{
+ return typeof reportedNext==="string"&&validServiceDate(reportedNext)?reportedNext:null;
 }

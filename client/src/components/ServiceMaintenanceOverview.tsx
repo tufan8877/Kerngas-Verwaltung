@@ -11,12 +11,12 @@ export function ServiceMaintenanceDates({data}:{data:MaintenanceResult}){
  const interval=stickerInterval(data.stickerInterval);
  const calculated=nextStickerMaintenance(last,interval);
  const recorded=data.maintenance?.nextOn||null;
- const next=stickerNextDate(last,interval,data.maintenance?.reportedNextOn,data.stickerOverride)||recorded;
+ const next=stickerNextDate(data.maintenance?.reportedNextOn)||calculated||recorded;
  return <><div className="pass-maintenance-grid">
   <div><span>Letzte Wartung</span><strong>{last?stickerDate(last):"Nicht dokumentiert"}</strong></div>
   <div><span>Nächste Wartung</span><strong>{next?stickerDate(next):"Nicht hinterlegt"}</strong>{calculated&&<small>Wartungsintervall: {interval} Monate</small>}</div>
  </div>{!data.maintenance?.reportedNextOn&&calculated&&recorded&&recorded!==calculated&&<p className="subtle">Hinterlegter Termin in der Wartungsplanung: <b>{stickerDate(recorded)}</b>.</p>}
- <p className="subtle">Aktueller Gerätestand; die nächste Wartung wird wie beim Wartungspickerl berechnet. Bereits gespeicherte Berichte und Termine werden nicht geändert.</p></>;
+ <p className="subtle">Aktueller Gerätestand. Eine berechnete Wartung ist nur ein Vorschlag; auf das Pickerl kommt ausschließlich das im Servicebericht gespeicherte nächste Wartungsdatum.</p></>;
 }
 
 // Read-only, from the same authenticated device-pass source and interval as the label.

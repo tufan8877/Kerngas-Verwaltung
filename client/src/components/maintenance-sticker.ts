@@ -1,6 +1,6 @@
 import QRCode from "qrcode";
 import {logoDataUrl} from "../../../shared/kerngas-logo";
-import {nextStickerMaintenance, stickerDate, type StickerInterval} from "../../../shared/maintenance-sticker";
+import {stickerDate,stickerNextDate} from "../../../shared/maintenance-sticker";
 
 async function loadLogo(): Promise<HTMLImageElement> {
   return new Promise((resolve,reject)=>{
@@ -12,23 +12,19 @@ async function loadLogo(): Promise<HTMLImageElement> {
 }
 
 // Render all text and the real QR as pure black and white pixels at 2x scale.
-export async function createMaintenanceSticker(url:string,lastOn:string,interval:StickerInterval,explicitNext?:string|null):Promise<string>{
-  const next=explicitNext&&nextStickerMaintenance(explicitNext,12)&&explicitNext>lastOn?explicitNext:nextStickerMaintenance(lastOn,interval);
+export async function createMaintenanceSticker(url:string,reportedNext:string):Promise<string>{
+  const next=stickerNextDate(reportedNext);
   if(!next)throw new Error("Kein gültiges Wartungsdatum vorhanden.");
   const qr=QRCode.create(url,{errorCorrectionLevel:"M"});
   const canvas=document.createElement("canvas");
-  const width=384,height=663,scale=2;
+  const width=384,height=660,scale=2;
   canvas.width=width*scale;canvas.height=height*scale;
   const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Aufkleber kann nicht erstellt werden.");
   ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.scale(scale,scale);ctx.strokeStyle="#000";ctx.fillStyle="#000";
-  const border=(x:number,y:number,w:number,h:number,r:number,lineWidth:number)=>{
-    ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.lineWidth=lineWidth;ctx.stroke();
-  };
-  border(6,6,width-12,height-12,14,3);
+  ctx.scale(scale,scale);ctx.fillStyle="#000";
   const center=(text:string,y:number,size:number,bold=false)=>{
     ctx.font=(bold?"700 ":"400 ")+size+"px Arial, sans-serif";ctx.textAlign="center";ctx.textBaseline="top";
-    ctx.fillText(text,width/2,y,width-36);
+    ctx.fillText(text,width/2,y,width-16);
   };
   const logo=await loadLogo();
   const crop=document.createElement("canvas");crop.width=logo.naturalWidth;crop.height=logo.naturalHeight;
@@ -42,23 +38,19 @@ export async function createMaintenanceSticker(url:string,lastOn:string,interval
   }
   if(maxX<minX||maxY<minY)throw new Error("Logo ist leer.");
   const sw=maxX-minX+1,sh=maxY-minY+1;
-  const factor=Math.min(326/sw,94/sh),lw=sw*factor,lh=sh*factor;
-  ctx.drawImage(crop,minX,minY,sw,sh,(width-lw)/2,17,lw,lh);
-  center("Wartung · Reparatur · Stördienst",113,18,true);
-  center("0676 61 666 46  |  kerngas.at",139,19,true);
-  ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(25,168);ctx.lineTo(width-25,168);ctx.stroke();
-  center("WARTUNGSNACHWEIS",182,25,true);
-  center("Letzte Wartung",220,19);
-  center(stickerDate(lastOn),244,35,true);
-  border(21,291,width-42,70,8,2);
-  center("Nächste Wartung",302,19,true);
-  center(stickerDate(next),326,27,true);
-  center("DIGITALER GERÄTEPASS",378,20,true);
-  // Integer module widths, including a full four-module white quiet zone.
-  const n=qr.modules.size,moduleSize=Math.floor(225/(n+8)),side=(n+8)*moduleSize;
-  const left=Math.floor((width-side)/2)+4*moduleSize,top=403+Math.floor((225-side)/2)+4*moduleSize;
+  const factor=Math.min(358/sw,108/sh),lw=sw*factor,lh=sh*factor;
+  ctx.drawImage(crop,minX,minY,sw,sh,(width-lw)/2,7,lw,lh);
+  center("Wartung · Reparatur · Stördienst",116,22,true);
+  center("0676 61 666 46",145,27,true);
+  center("kerngas.at",179,25,true);
+  center("NÄCHSTE WARTUNG",223,32,true);
+  center(stickerDate(next),261,48,true);
+  center("DIGITALER GERÄTEPASS",329,26,true);
+  // Larger QR, with four full white modules on every side, no enclosing frame.
+  const n=qr.modules.size,moduleSize=Math.floor(274/(n+8)),side=(n+8)*moduleSize;
+  const left=Math.floor((width-side)/2)+4*moduleSize,top=360+Math.floor((274-side)/2)+4*moduleSize;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(qr.modules.get(y,x))ctx.fillRect(left+x*moduleSize,top+y*moduleSize,moduleSize,moduleSize);
-  center("Servicehistorie per QR-Code",633,17,true);
+  center("Servicehistorie scannen",634,22,true);
   ctx.setTransform(1,0,0,1,0,0);
   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
   for(let i=0;i<pixels.data.length;i+=4){

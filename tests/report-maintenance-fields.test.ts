@@ -34,10 +34,9 @@ test("completed report dates feed the QR and sticker without reading private not
  assert.ok(entry.measurements?.some(m=>m.label==="Nächste Wartung"&&m.value==="14.07.2027"));
  const projected=projectMaintenance({lastOn:"2027-01-02",nextOn:"2028-01-02"},[entry],"2027-01-02");
  assert.equal(projected.reportedNextOn,"2027-07-14");assert.equal(projected.nextOn,"2027-07-14");
- assert.equal(stickerNextDate(projected.lastOn,12,projected.reportedNextOn),"2027-07-14");
- const key=reportedStickerKey(projected.lastOn,projected.reportedNextOn);
- assert.equal(stickerNextDate(projected.lastOn,6,projected.reportedNextOn,key),"2027-07-02");
- assert.equal(stickerNextDate("2028-01-05",6,"2028-07-14",key),"2028-07-14");
+ assert.equal(stickerNextDate(projected.reportedNextOn),"2027-07-14");
+ assert.equal(stickerNextDate(undefined),null); // never infer from last date or interval
+ assert.equal(stickerNextDate("2028-07-14"),"2028-07-14");
  assert.equal(projectService({...order,status:"open"},null,"2027-01-02"),null);
  assert.deepEqual(recordedReportMaintenance("Technische Überprüfung – Gerät: Test\n\nWeitere Arbeiten / Hinweise:\nprivate\n\nWeitere Messwerte / Anlagendaten:\n- Letzte Wartung – 2027-01-02"),{lastOn:null,nextOn:null});
 });
@@ -48,4 +47,16 @@ test("invalid and future last maintenance and backwards next dates are not expos
  const entry=projectService({id:1,type:"Reparatur",status:"done",scheduledOn:"2027-01-02",createdOn:"2027-01-02",workDone:future},null,"2027-01-02")!;
  assert.equal(entry.reportedMaintenance,undefined);
  assert.equal(recordedReportMaintenance(report.replace("2027-02-30","2027-01-02").replace("2027-13-01","2026-12-31")).nextOn,null);
+});
+
+test("pickerl uses exact next date from newest completed report regardless of device date or interval",()=>{
+ const mk=(last:string,next:string,scheduledOn:string)=>projectService({id:1,type:"Reparatur",status:"done",scheduledOn,createdOn:scheduledOn,workDone:formatInspection({...blankInspection(),device:"Mustergerät",extraMeasurements:{lastMaintenance:last,nextMaintenance:next}})},null,"2027-01-02")!;
+ const newer=mk("","2027-12-24","2027-01-02"),older=mk("2026-01-01","2027-01-01","2026-12-01");
+ const date=projectMaintenance({lastOn:"2026-01-01",nextOn:"2027-01-01"},[newer,older],"2027-01-02");
+ assert.equal(stickerNextDate(date.reportedNextOn),"2027-12-24");
+ const withDifferentLast=mk("2026-01-01","2027-12-20","2027-01-02");
+ assert.equal(stickerNextDate(projectMaintenance({lastOn:"2026-12-08",nextOn:"2027-01-01"},[withDifferentLast],"2027-01-02").reportedNextOn),"2027-12-20");
+ const planOnly=projectMaintenance({lastOn:"2026-01-01",nextOn:"2027-12-24"},[],"2027-01-02");
+ assert.equal(stickerNextDate(planOnly.reportedNextOn),null);
+ assert.equal(stickerNextDate("2027-02-30"),null);
 });
