@@ -4,6 +4,7 @@ import {z} from "zod";
 import {pool} from "./db";
 import {ensureDevicePassTable} from "./device-pass-db";
 import {passTokenPattern,projectService,projectMaintenance,publicDeviceSchema,type PublicPass,type PublicServiceEntry,type OrderProjectionInput} from "../shared/device-pass";
+import {stickerInterval} from "../shared/maintenance-sticker";
 import {viennaDate} from "../shared/dashboard";
 const id=(value:string)=>/^\d{1,10}$/.test(value)&&Number(value)>0&&Number(value)<2147483647?Number(value):null;
 const unknownPass=(res:Response)=>res.status(404).json({message:"Dieser Gerätepass ist nicht verfügbar."});
@@ -49,7 +50,7 @@ export function registerAdminDevicePass(app:Express){
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();
   const {rows:[device]}=await pool.query("SELECT id FROM public.kg_devices WHERE id=$1",[n]);if(!device)return res.status(404).json({message:"Gerät nicht gefunden."});
   const {rows:[pass]}=await pool.query("SELECT token,enabled,public_device,supplements FROM kg_pass_private.kg_device_passes WHERE device_id=$1",[n]);
-  const history=await readHistory(n,pass?.supplements||{});const maintenance=await readMaintenance(n,history.map(r=>r.entry));res.json({maintenance,deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
+  const history=await readHistory(n,pass?.supplements||{});const maintenance=await readMaintenance(n,history.map(r=>r.entry));res.json({maintenance,stickerInterval:stickerInterval(pass?.supplements?._stickerIntervalMonths),deviceId:n,active:pass?.enabled===1,token:pass?.enabled===1?pass.token:null,device:pass?.public_device||null,history});
  }));
  app.post("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});const body=activation.parse(req.body);await ensureDevicePassTable();
@@ -58,6 +59,18 @@ export function registerAdminDevicePass(app:Express){
   const {rows:[pass]}=await pool.query(`INSERT INTO kg_pass_private.kg_device_passes(device_id,token,enabled,public_device) VALUES($1,$2,1,$3::jsonb)
     ON CONFLICT(device_id) DO UPDATE SET token=CASE WHEN kg_device_passes.enabled=1 THEN kg_device_passes.token ELSE excluded.token END,enabled=1,public_device=excluded.public_device RETURNING token`,[n,token,JSON.stringify(body.device)]);
   res.json({active:true,token:pass.token});
+ }));
+ // Store the print preference on the existing private device pass, not on the customer,
+ // service report or maintenance contract. Preserve all existing supplement entries and tokens.
+ app.patch("/api/device-passes/:id/sticker-interval",wrap(async(req,res)=>{
+  const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});
+  const body=z.object({interval:z.union([z.literal(6),z.literal(12)])}).strict().parse(req.body);
+  await ensureDevicePassTable();
+  const {rowCount}=await pool.query(`UPDATE kg_pass_private.kg_device_passes
+    SET supplements=jsonb_set(COALESCE(supplements,'{}'::jsonb),'{_stickerIntervalMonths}',to_jsonb($2::integer),true)
+    WHERE device_id=$1 AND enabled=1`,[n,body.interval]);
+  if(!rowCount)return res.status(404).json({message:"Bitte zuerst den Gerätepass freigeben."});
+  res.json({stickerInterval:body.interval});
  }));
  app.delete("/api/device-passes/:id",wrap(async(req,res)=>{
   const n=id(req.params.id);if(!n)return res.status(400).json({message:"Ungültiges Gerät."});await ensureDevicePassTable();
